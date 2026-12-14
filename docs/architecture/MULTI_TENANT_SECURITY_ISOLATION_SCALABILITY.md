@@ -2,13 +2,13 @@
 
 **Project:** Billing WhatsApp — Cafe Billing + Customer Growth Platform  
 **Document ID:** F0.1.1  
-**Status:** DRAFT — PROPOSED FOR REVIEW; NOT APPROVED FOR IMPLEMENTATION  
-**Version:** 0.1  
+**Status:** DESIGN APPROVED — IMPLEMENTATION NOT YET AUTHORIZED  
+**Version:** 1.0  
 **Date:** 2026-12-14  
 **Related baselines:** `docs/BLUEPRINT.md`, `docs/MARKET_TRUTH.md`  
 **Target stack under consideration:** Django + Django REST Framework, Neon PostgreSQL, Cloudinary for media assets
 
-> This document evaluates Shared Database + Shared Schema as the initial multi-tenant architecture. It is a design proposal, not an authorization to implement it. All decisions remain subject to explicit review and approval.
+> This document evaluates Shared Database + Shared Schema as the initial multi-tenant architecture. The project owner reviewed the document and approved the design on 2026-12-14. This approval closes the F0.1.1 design review only; it does not authorize schema implementation, production RLS enablement, or application code changes.
 
 ---
 
@@ -557,4 +557,5 @@ Approval of this document does not approve individual database schemas, API impl
 - Django database transactions: https://docs.djangoproject.com/en/5.2/topics/db/transactions/
 - Neon connection pooling: https://neon.com/docs/connect/connection-pooling
 
-**End of draft — F0.1.1**
+**F0.1.1 design review: APPROVED by project owner on 2026-12-14.**  
+**Implementation authorization: NOT GRANTED by this approval.**
