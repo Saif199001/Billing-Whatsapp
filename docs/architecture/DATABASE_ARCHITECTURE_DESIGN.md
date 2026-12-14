@@ -2,14 +2,14 @@
 
 **Project:** Billing WhatsApp — Cafe Billing + Customer Growth Platform  
 **Document ID:** F0.1.2  
-**Status:** DESIGN DRAFT — OWNER REVIEW REQUIRED  
-**Version:** 0.1  
+**Status:** DESIGN APPROVED — IMPLEMENTATION NOT YET AUTHORIZED  
+**Version:** 1.0  
 **Prepared on:** 2026-12-14  
 **Depends on:** F0.1.1 — Multi-Tenant Security, Isolation & Scalability Design  
 **Product baselines:** `docs/BLUEPRINT.md`, `docs/MARKET_TRUTH.md`  
 **Target stack:** Django + Django REST Framework, Neon PostgreSQL, Cloudinary
 
-> This is an architecture proposal for review. It does not authorize Django model implementation, SQL/schema creation, migrations, production RLS activation, or application code changes.
+> The project owner reviewed and approved this database architecture design on 2026-12-14. This approval closes F0.1.2 design review only; it does not authorize Django model implementation, SQL/schema creation, migrations, production RLS activation, production database changes, or application code changes.
 
 ---
 
@@ -661,7 +661,7 @@ The design is complete when:
 
 Any change to the approved tenant boundary, shared-schema approach, identity model or tenant-integrity rules must be reviewed explicitly.
 
-Approval of F0.1.2 will approve the database architecture conventions only. It will **not** authorize:
+The F0.1.2 approval confirms the database architecture conventions only. It will **not** authorize:
 - Django model implementation;
 - SQL schema creation;
 - migrations;
@@ -673,4 +673,19 @@ Those activities require a separate implementation authorization after the relev
 
 ---
 
-**End of F0.1.2 design draft.**
+## 20. Owner approval record
+
+- **Checkpoint:** F0.1.2 — Database Architecture Design
+- **Decision:** APPROVED
+- **Approved by:** Project owner
+- **Approval date:** 2026-12-14
+- **Approved scope:** All proposed decisions DB-01 through DB-16 and the database architecture design documented in this file.
+- **Implementation authorization:** NOT GRANTED
+- **Next step:** Proceed to the next design checkpoint. Any implementation requires separate explicit authorization after the required design work is complete.
+
+**F0.1.2 design review: APPROVED by project owner on 2026-12-14.**  
+**Implementation authorization: NOT GRANTED by this approval.**
+
+---
+
+**End of F0.1.2 approved design.**
