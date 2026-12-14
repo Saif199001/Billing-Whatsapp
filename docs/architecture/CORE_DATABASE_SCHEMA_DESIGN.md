@@ -1,0 +1,556 @@
+# F0.1.3 — Core Database Schema Design
+
+**Project:** Billing WhatsApp — Cafe Billing + Customer Growth Platform  
+**Document ID:** F0.1.3  
+**Status:** DRAFT — OWNER REVIEW REQUIRED — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 0.1 (review draft)  
+**Prepared on:** 2026-12-14  
+**Depends on:** F0.1.1 and F0.1.2  
+**Product baselines:** docs/BLUEPRINT.md, docs/MARKET_TRUTH.md  
+**Target stack:** Django + Django REST Framework, Neon PostgreSQL, Cloudinary
+
+> This is a schema design proposal for review. It does not authorize Django model code, SQL DDL, migrations, production database changes, RLS activation, API implementation, or merging design branches into main.
+
+---
+
+## 1. Purpose
+
+F0.1.3 defines the foundational relational schema for global identity, businesses (tenants), business membership, outlets, and the first version of role-based access control.
+
+It must answer:
+- Which records are global and which belong to a tenant?
+- How does one global user safely access one or more businesses?
+- How is business ownership represented without making User tenant-owned?
+- How are outlets scoped beneath a business?
+- How are roles and permissions represented without privilege leakage?
+- Which constraints must PostgreSQL enforce?
+- What lifecycle and deletion rules protect tenant integrity?
+
+The design supports the locked offline-first cafe platform and its initial 1–3 outlet ICP while allowing multi-outlet growth.
+
+## 2. Scope
+
+### Included
+1. Global User identity/profile boundary.
+2. Business tenant-root table.
+3. BusinessMembership join table.
+4. Outlet table.
+5. Global permission catalogue.
+6. Role definitions and role-permission mapping.
+7. Membership-to-role assignment.
+8. Outlet-scoped access boundary.
+9. Core foreign keys, unique/check constraints, indexes and lifecycle rules.
+10. Tenant isolation and authorization invariants.
+
+### Excluded / deferred
+- Passwords, sessions, email/phone verification, OTP, MFA, OAuth, recovery and credential lifecycle.
+- Invitation token generation, secure token storage, delivery, acceptance API and expiry workflow.
+- Platform support/impersonation model.
+- Detailed audit, outbox, idempotency and webhook schemas.
+- Registered device credentials, offline sync and conflict resolution.
+- Catalog, products, orders, bills, KOT, payments, refunds, inventory and tax.
+- Customer identity, deduplication, consent and retention.
+- WhatsApp, campaigns, Cloudinary upload workflow and media table.
+- Subscription, plan, billing and usage metering.
+- API contracts, UI, Django model code, SQL and migrations.
+
+## 3. Locked constraints inherited from F0.1.1 / F0.1.2
+
+- One Neon PostgreSQL database and one shared application schema for MVP.
+- Business is tenant root; Outlet is subordinate operational scope.
+- User is global and may belong to multiple businesses.
+- Business-specific access is mediated by BusinessMembership.
+- Tenant-owned rows carry non-null business_id, except Business root and documented global records.
+- UUID primary keys and native PostgreSQL UUID columns.
+- Tenant-aware relationships prevent cross-tenant references.
+- Tenant-scoped uniqueness is database-enforced.
+- Timezone-aware timestamps persisted as UTC instants.
+- RLS is defense in depth; application authorization remains mandatory.
+- Runtime DB role is non-superuser and has no BYPASSRLS.
+- Client-supplied business/outlet IDs are selectors, never proof of authorization.
+- No per-tenant schemas or database-per-tenant routing in MVP.
+- This design does not authorize implementation or RLS activation.
+
+## 4. Proposed entity map
+
+~~~text
+GLOBAL IDENTITY
+    User
+      | 1
+      | N
+BusinessMembership N ---- 1 Business (tenant root)
+                               | 1
+                               | N
+                             Outlet
+
+GLOBAL ACCESS CATALOGUE
+Permission 1 --- N RolePermission N --- 1 Role
+                                            |
+                                            | N
+                                  MembershipRole
+                                            |
+                                  BusinessMembership
+
+OPTIONAL OUTLET SCOPE
+BusinessMembership --- OutletAccess --- Outlet
+~~~ 
+
+The map is conceptual. MembershipRole and OutletAccess are tenant-linked records and must carry business_id.
+
+## 5. Proposed schema inventory
+
+| Table | Ownership | Tenant key | Purpose |
+|---|---|---|---|
+| accounts_user | Global | None | Global principal/profile |
+| tenancy_business | Tenant root | Its own id | Cafe/business workspace |
+| tenancy_business_membership | Tenant-linked access | business_id | User's membership/status |
+| tenancy_outlet | Tenant-owned | business_id | Operational outlet |
+| access_permission | Global | None | Stable permission catalogue |
+| access_role | Global in MVP | None | Centrally managed role definitions |
+| access_role_permission | Global | None | Role-to-permission mapping |
+| access_membership_role | Tenant-linked access | business_id | Role assigned to membership |
+| access_outlet_access | Tenant-linked access | business_id | Optional outlet scope |
+
+Names are logical proposals, not final Django db_table commitments.
+
+## 6. Entity specifications
+
+### 6.1 User — global identity
+
+**Proposed table:** accounts_user  
+**Ownership:** Global/platform; no business_id.
+
+| Field | Proposed type | Required | Purpose / rule |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key; server-generated |
+| display_name | varchar(120) | Yes | Human-readable name |
+| email | varchar(254) | No* | Contact/login candidate |
+| phone_e164 | varchar(20) | No* | Normalized international phone |
+| is_active | boolean | Yes | Platform account availability; default true |
+| created_at | timestamptz | Yes | UTC creation instant |
+| updated_at | timestamptz | Yes | UTC update instant |
+
+*At least one usable login/contact identifier may ultimately be required, but authentication policy must decide whether email, phone or both are mandatory. Do not add a database check yet.
+
+Rules:
+- User has no single business_id.
+- One person can be a member of multiple businesses.
+- Email/phone global uniqueness, normalization, case-folding and reuse policy are deferred to the authentication checkpoint.
+- No plaintext passwords, OTPs, recovery tokens or provider secrets in profile fields.
+- Deactivation does not delete memberships or business data.
+- Business-specific preferences belong elsewhere only when justified.
+
+**CORE-01 proposal:** keep email and phone nullable at core-schema level; the authentication checkpoint enforces the approved verified-identifier requirement.
+
+### 6.2 Business — tenant root
+
+**Proposed table:** tenancy_business. Its id is the tenant identifier; no redundant business_id column.
+
+| Field | Proposed type | Required | Purpose / rule |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key and tenant identifier |
+| name | varchar(160) | Yes | Business display name |
+| legal_name | varchar(200) | No | Legal name if different |
+| business_code | varchar(40) | No | Optional human reference |
+| status | varchar(20) | Yes | active, suspended, closed |
+| default_timezone | varchar(64) | Yes | IANA timezone |
+| default_currency | char(3) | Yes | ISO 4217 code; explicit default |
+| created_at | timestamptz | Yes | UTC creation instant |
+| updated_at | timestamptz | Yes | UTC update instant |
+| deleted_at | timestamptz | No | Optional archive marker |
+
+Rules:
+- Every tenant-owned child references this Business.
+- active permits normal operation; suspended blocks tenant operations while retaining data; closed represents controlled closure.
+- Business closure is not a cascading deletion.
+- Business timezone/currency are defaults. Outlet timezone override is optional; currency override deferred.
+- business_code is not globally unique until issuing policy is defined.
+- Subscription/entitlement restrictions are separate from lifecycle status.
+
+### 6.3 BusinessMembership — tenant membership
+
+**Proposed table:** tenancy_business_membership; tenant key business_id NOT NULL.
+
+| Field | Proposed type | Required | Purpose / rule |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key |
+| business_id | UUID FK | Yes | Tenant |
+| user_id | UUID FK | Yes | Global User |
+| status | varchar(20) | Yes | invited, active, suspended, revoked |
+| joined_at | timestamptz | No | Set on activation |
+| invited_by_membership_id | UUID FK | No | Optional same-business actor |
+| created_at | timestamptz | Yes | UTC creation instant |
+| updated_at | timestamptz | Yes | UTC update instant |
+| revoked_at | timestamptz | No | Revocation instant |
+
+Required unique constraint: (business_id, user_id), one membership per user/business.
+
+Rules:
+1. Membership is usable only if User, Business and Membership are all active.
+2. Global authentication alone grants no business access.
+3. BusinessMembership is resolved server-side using authenticated user_id and requested business_id.
+4. A client-supplied business_id is not proof of membership.
+5. Revocation/suspension must take effect on the next authorized request, not depend on stale token role claims.
+6. A user's role in one business never carries into another.
+7. Invitation token lifecycle is deferred.
+8. Preserve membership history; revoke rather than hard-delete.
+
+### 6.4 Outlet — subordinate operational scope
+
+**Proposed table:** tenancy_outlet; tenant key business_id NOT NULL.
+
+| Field | Proposed type | Required | Purpose / rule |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key |
+| business_id | UUID FK | Yes | Tenant root |
+| name | varchar(160) | Yes | Outlet display name |
+| outlet_code | varchar(40) | No | Business-scoped code |
+| status | varchar(20) | Yes | active, inactive, closed |
+| timezone | varchar(64) | No | Optional IANA override |
+| address_line_1 | varchar(200) | No | Address |
+| address_line_2 | varchar(200) | No | Address |
+| locality | varchar(120) | No | Locality |
+| city | varchar(120) | No | City |
+| state_region | varchar(120) | No | State/region |
+| postal_code | varchar(20) | No | Postal code |
+| country_code | char(2) | No | ISO 3166-1 alpha-2 |
+| created_at | timestamptz | Yes | UTC creation instant |
+| updated_at | timestamptz | Yes | UTC update instant |
+| deleted_at | timestamptz | No | Optional archive marker |
+
+Rules:
+- Outlet belongs to exactly one Business and cannot be reassigned through normal update.
+- Unique outlet_code is scoped to business; nullable codes may repeat only when the DB's chosen constraint semantics allow it.
+- Inactive/closed outlets remain available for historical references.
+- Every future tenant-owned record referencing Outlet must also carry business_id and enforce same-business relationship.
+- Effective timezone is Outlet override or Business default.
+- Schema supports multiple outlets from day one; MVP UX remains appropriate for 1–3 outlets.
+
+## 7. Role and permission model
+
+### 7.1 Permission catalogue
+
+**Proposed table:** access_permission (global).
+
+| Field | Type | Required | Purpose |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key |
+| code | varchar(100) | Yes | Stable machine key; globally unique |
+| name | varchar(120) | Yes | Label |
+| description | varchar(300) | No | Meaning/boundary |
+| domain | varchar(60) | Yes | Domain grouping |
+| is_active | boolean | Yes | Availability |
+| created_at | timestamptz | Yes | UTC timestamp |
+
+Illustrative codes only: business.view, business.settings.manage, members.view, members.invite, members.manage_roles, outlets.view, outlets.create, outlets.update, catalog.view, catalog.manage, orders.view, orders.create, orders.void, reports.view.
+
+Final permission catalogue must map to actual product actions and API operations. Avoid broad admin.all permissions for ordinary users.
+
+### 7.2 Role definitions
+
+**Proposed table:** access_role (global, centrally managed in MVP).
+
+| Field | Type | Required | Purpose |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key |
+| code | varchar(60) | Yes | Globally unique stable code |
+| name | varchar(100) | Yes | Display name |
+| description | varchar(300) | No | Role purpose |
+| is_system_role | boolean | Yes | Platform-managed marker |
+| is_active | boolean | Yes | Availability |
+| created_at | timestamptz | Yes | UTC timestamp |
+| updated_at | timestamptz | Yes | UTC timestamp |
+
+Initial candidate roles: owner, admin, manager, cashier, viewer. Names are not permission definitions; exact mapping needs a separate authorization matrix.
+
+**MVP recommendation:** centrally managed system roles only. Business-custom roles and arbitrary permission editing are deferred.
+
+### 7.3 RolePermission
+
+**Proposed table:** access_role_permission.
+
+| Field | Type | Required | Purpose |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key |
+| role_id | UUID FK | Yes | Role |
+| permission_id | UUID FK | Yes | Permission |
+| created_at | timestamptz | Yes | Assignment timestamp |
+
+Unique constraint: (role_id, permission_id). Role/permission mappings should be version-controlled reference data; changes need review because they affect access across businesses.
+
+### 7.4 MembershipRole — two alternatives
+
+**Option A: direct role field on BusinessMembership.** Simpler, fewer joins, best if MVP guarantees exactly one role and role history is not needed.
+
+**Option B: separate access_membership_role table.** More flexible for assignment history or future multiple roles, but adds joins and constraints.
+
+Proposed separate-table fields:
+
+| Field | Type | Required | Purpose |
+|---|---|---:|---|
+| id | UUID | Yes | Primary key |
+| business_id | UUID | Yes | Tenant key |
+| membership_id | UUID | Yes | Membership receiving role |
+| role_id | UUID | Yes | Global role |
+| assigned_by_membership_id | UUID | No | Same-business assigning actor |
+| created_at | timestamptz | Yes | Assignment time |
+
+If Option B is chosen, membership and assigning actor must be constrained to the same business; role must be active; duplicate active assignment is prevented; MVP enforces one active role per membership. The draft does not silently choose the more complex table.
+
+**Recommendation for owner decision:** Option A for MVP unless role assignment history is a confirmed requirement. Keep audit history in the dedicated audit design rather than adding speculative role-assignment complexity.
+
+### 7.5 OutletAccess — outlet scope
+
+**Proposed table:** access_outlet_access. Fields: id UUID PK; business_id UUID NOT NULL; membership_id UUID NOT NULL; outlet_id UUID NOT NULL; granted_by_membership_id UUID nullable; created_at timestamptz; revoked_at timestamptz nullable.
+
+Constraints:
+- Membership and Outlet must belong to the same business.
+- Granting actor, if present, must belong to the same business.
+- Prevent duplicate active grants for (business_id, membership_id, outlet_id).
+- Revocation preserves history.
+
+**Proposed semantics:** no OutletAccess rows means business-wide outlet scope, subject to role permissions; one or more rows means access is limited to listed outlets. This must be applied consistently in every service/query. An explicit all_outlets flag is an alternative, but should not be combined with ambiguous empty-set semantics.
+
+Whether outlet restriction is needed in MVP and this default rule require owner approval.
+
+## 8. Relationships and tenant-aware constraints
+
+| Child | Parent | Required integrity |
+|---|---|---|
+| BusinessMembership | User | User exists |
+| BusinessMembership | Business | Business exists |
+| Outlet | Business | Business exists |
+| RolePermission | Role | Role exists |
+| RolePermission | Permission | Permission exists |
+| MembershipRole | BusinessMembership | Same business_id |
+| MembershipRole | Role | Role exists |
+| MembershipRole | assigning membership | Same business_id |
+| OutletAccess | BusinessMembership | Same business_id |
+| OutletAccess | Outlet | Same business_id |
+| OutletAccess | granting membership | Same business_id |
+
+A normal FK to a globally unique UUID does not by itself express same-tenant ownership. Proposed pattern:
+- BusinessMembership exposes unique (business_id, id).
+- Outlet exposes unique (business_id, id).
+- MembershipRole references membership through (business_id, membership_id).
+- OutletAccess references both membership and outlet through tenant-aware composite FKs.
+- Same-business actor references use the same pattern.
+
+Django's exact composite-FK support must be verified in a technical spike. If the ORM cannot express a required composite FK, use a reviewed DB-level migration/constraint strategy and test on the actual PostgreSQL version. Do not silently downgrade this to application-only validation.
+
+## 9. Uniqueness, checks and lifecycle
+
+| Entity | Constraint | Proposed scope |
+|---|---|---|
+| User | Email/phone uniqueness | Deferred to authentication design |
+| Business | business_code | No uniqueness until issuing policy exists |
+| BusinessMembership | (business_id, user_id) | Unique |
+| Outlet | (business_id, outlet_code) | Unique when code non-null |
+| Permission | code | Global unique |
+| Role | code | Global unique |
+| RolePermission | (role_id, permission_id) | Unique |
+| MembershipRole | active role assignment | One active role per membership if Option B |
+| OutletAccess | active grant | Unique active membership/outlet pair |
+
+Simple checks: non-empty trimmed Business/Outlet names; allowed lifecycle status values; revoked_at not before created_at; joined_at populated on activation; valid stable currency/country/timezone values at service boundary; no grant to inactive outlet.
+
+Complex cross-row lifecycle rules belong in transactional domain services plus tests, not fragile SQL checks.
+
+Deletion defaults:
+- User: restrict hard deletion while memberships/audit references exist; use controlled deactivation/anonymization policy.
+- Business: restrict hard deletion while tenant data exists; controlled closure/retention.
+- Membership: revoke/suspend; preserve history.
+- Outlet: inactive/closed; retain historical references.
+- Role/Permission: deactivate rather than delete when referenced.
+- OutletAccess: revoke by timestamp.
+No blanket cascade across tenant, membership, outlet, financial or customer history.
+
+## 10. Index strategy
+
+| Table | Proposed index | Reason |
+|---|---|---|
+| User | PK id | Global identity |
+| Business | PK id | Tenant resolution |
+| Business | (status, created_at) if platform listing needs it | Platform operations |
+| BusinessMembership | unique (business_id, user_id) | Membership invariant and lookup |
+| BusinessMembership | (user_id, status) | User's business list |
+| BusinessMembership | (business_id, status, created_at) | Member administration |
+| Outlet | unique (business_id, outlet_code) where code non-null | Tenant-scoped code |
+| Outlet | (business_id, status, name) | Outlet listing |
+| Permission | unique code | Permission lookup |
+| Role | unique code | Role lookup |
+| RolePermission | unique (role_id, permission_id) | Permission resolution |
+| MembershipRole | (business_id, membership_id) | Role lookup if Option B |
+| OutletAccess | (business_id, membership_id, revoked_at) | Effective outlet scope |
+| OutletAccess | (business_id, outlet_id, revoked_at) | Outlet access lookup |
+
+Final indexes must follow actual filters/sorts and be tested with representative data using EXPLAIN/ANALYZE. Avoid speculative indexes on every field.
+
+## 11. Authorization and tenant-context contract
+
+For every business-scoped request:
+1. Authenticate global User through the separately approved auth design.
+2. Resolve requested Business context.
+3. Verify Business lifecycle permits the operation.
+4. Resolve membership using both business_id and authenticated user_id.
+5. Verify membership active.
+6. Resolve role/permissions from server-controlled records.
+7. For outlet-scoped operation, verify Outlet belongs to same Business and membership has required scope.
+8. Execute domain queries with explicit tenant filters.
+9. Apply RLS as additional defense after its separate implementation gate.
+10. Record critical access/mutations under the audit design.
+
+Never trust client-supplied business_id, role_id or permissions; never query tenant objects by UUID alone; never accept outlet_id without same-business verification; never cache authorization across tenants without tenant and membership scope in the key; never allow stale revoked access.
+
+## 12. RLS compatibility
+
+- Outlet and other tenant-owned tables carry business_id.
+- Membership and OutletAccess carry explicit business_id.
+- Global User, Permission and Role catalogue are not treated as single-tenant rows.
+- BusinessMembership is tenant-linked and scoped by business_id.
+- RLS must not grant access merely because a UUID is known.
+- Membership resolution and RLS context setting use a safe transaction boundary.
+- Pooled connections must not leak tenant context.
+- Runtime DB role cannot bypass RLS.
+
+No RLS SQL policy is authored or activated here. Exact policies and Neon pooler tests belong to a later security implementation checkpoint.
+
+## 13. Django implementation considerations (design only)
+
+- Select the custom Django User model before the first auth migration; changing later is costly.
+- Proposed app boundaries: accounts, tenancy, access_control.
+- Use UUID PKs consistently.
+- Use explicit domain services for membership activation/revocation, role assignment and outlet-scope changes.
+- Django admin filtering is not a security boundary.
+- Use DB constraints for uniqueness and tenant integrity.
+- Django's generic permission framework alone is insufficient; business membership and outlet scope are explicit.
+- Verify composite FK, partial unique constraint and custom User manager behavior against selected Django/PostgreSQL versions.
+- Model clean() and serializer validation do not replace DB constraints.
+
+## 14. Core lifecycle flows
+
+### Business creation and initial owner
+1. Create Business in a controlled transaction.
+2. Resolve/create global User through approved identity flow.
+3. Create active BusinessMembership.
+4. Assign approved owner role.
+5. Commit ownership relationship atomically.
+6. Record audit event through the audit architecture.
+
+Business must not be left ownerless due to a partial workflow. Ownership transfer and last-owner protection require explicit policy.
+
+### Add member
+1. Verify actor's member-management permission in same Business.
+2. Resolve global User without exposing another tenant's private identity data.
+3. Create one membership for target Business.
+4. Assign approved role.
+5. Apply all-outlet or selected-outlet scope.
+6. Complete invitation only through secure invitation flow.
+7. Audit actor, target, role and scope.
+
+### Revoke member
+1. Verify actor permission in same Business.
+2. Enforce self/last-owner protection.
+3. Revoke membership and effective grants transactionally.
+4. Invalidate/version cached authorization.
+5. Deny future requests after commit.
+6. Preserve historical actor attribution.
+
+### Add outlet
+1. Verify outlet-create permission.
+2. Create Outlet with server-assigned business_id.
+3. Enforce tenant-scoped outlet code.
+4. Set timezone override only if needed.
+5. Audit creation.
+
+## 15. Minimum security/regression test scenarios
+
+1. User without membership cannot access a Business by guessing UUID.
+2. Membership in Business A grants no access to Business B.
+3. Role in A never carries into B.
+4. invited membership cannot access tenant data.
+5. suspended/revoked membership denied despite stale token role claims.
+6. inactive User denied.
+7. suspended/closed Business denies normal operations.
+8. Outlet from B cannot be attached to A's record.
+9. MembershipRole cannot reference membership from another Business.
+10. OutletAccess cannot link A membership to B outlet.
+11. Client cannot self-assign owner/admin by submitting role ID.
+12. Member cannot grant role they are not allowed to assign.
+13. Duplicate membership for same Business/User rejected under concurrency.
+14. Duplicate active outlet code rejected under concurrency.
+15. Revoked outlet grant no longer authorizes access.
+16. Empty OutletAccess semantics are consistent across services.
+17. Business closure does not cascade-delete history.
+18. User deactivation does not erase membership/audit attribution.
+19. Cross-tenant composite FK violation rejected by PostgreSQL.
+20. Authorization cache keys cannot collide across businesses.
+21. Role/permission changes invalidate or version authorization decisions.
+22. Pooled connection tenant context isolated when RLS is later enabled.
+23. Runtime DB role cannot bypass RLS when security gate is implemented.
+
+Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
+
+## 16. Open decisions requiring owner review
+
+| ID | Decision | Draft recommendation |
+|---|---|---|
+| CORE-01 | User email/phone nullability | Nullable in core schema; auth checkpoint decides verified identifier requirement |
+| CORE-02 | Email/phone uniqueness | Defer normalization and uniqueness to auth design |
+| CORE-03 | Membership cardinality | One row per user/business |
+| CORE-04 | Role storage | Prefer direct role_id on BusinessMembership for MVP; separate table only if history/multi-role need is real |
+| CORE-05 | Effective roles | One per membership in MVP |
+| CORE-06 | Custom roles | Centrally managed system roles only initially |
+| CORE-07 | Outlet scope default | No grants = all outlets; any grants = selected outlets only |
+| CORE-08 | Business timezone/currency | Explicit required defaults; optional Outlet timezone override |
+| CORE-09 | Deletion | Controlled closure/archive, no broad cascade |
+| CORE-10 | Owner invariants | At least one active owner; transfer/last-owner rules before implementation |
+| CORE-11 | Platform staff access | Separate audited support access; no implicit tenant bypass |
+| CORE-12 | Business code | Optional; no global uniqueness absent issuing policy |
+
+### Role storage trade-off
+
+**Direct role field:** simplest, fewer joins, suitable for strict one-role MVP.  
+**Separate assignment table:** supports history/future multiple roles but adds joins and constraints.
+
+Current product needs owner/admin/manager/cashier/viewer access, not proven multiple simultaneous roles. Draft recommends direct role_id on membership unless the owner confirms role history/multiple roles is needed. Audit history should be handled by the audit design, not speculative schema complexity.
+
+## 17. Suggested next design checkpoints
+
+- F0.1.4 — Authentication, Account Lifecycle & OTP Design.
+- F0.1.5 — Invitation, Membership Lifecycle & Ownership Transfer.
+- F0.1.6 — Detailed RBAC Permission Matrix and Outlet Scope Authorization.
+- F0.1.7 — Audit, Idempotency and Outbox Core Schema.
+- Later domain design: catalog/tax, orders/bills/KOT, payments, customer graph/consent, offline sync, WhatsApp and reporting.
+
+These are sequencing suggestions, not approved commitments.
+
+## 18. Acceptance criteria
+
+F0.1.3 can be design-approved only when:
+- included entities and ownership classes are reviewed;
+- User/Business/Membership/Outlet relationships are unambiguous;
+- role storage strategy is selected;
+- MVP role and outlet-scope semantics are approved;
+- owner/last-owner and business lifecycle invariants are understood;
+- tenant-aware composite relationship requirements are accepted;
+- uniqueness, deletion and indexing rules are reviewed;
+- CORE-01 through CORE-12 are resolved or explicitly deferred;
+- final document is updated with owner approval and verified from GitHub.
+
+No implementation is part of these criteria.
+
+## 19. Change control and authorization gate
+
+Current status: **DRAFT — OWNER REVIEW REQUIRED — IMPLEMENTATION NOT AUTHORIZED**.
+
+Review or approval closes only the F0.1.3 schema design checkpoint. It does not authorize:
+- Django model/manager code;
+- SQL DDL or migrations;
+- database creation/modification;
+- production RLS policies or activation;
+- API, serializer, service or UI implementation;
+- changes to approved Blueprint or Market Truth;
+- merge of this branch into main.
+
+Implementation requires separate explicit authorization after design closure. Unresolved items remain deferred rather than guessed during coding.
