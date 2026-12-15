@@ -86,8 +86,7 @@ BusinessMembership N ---- 1 Business (tenant root)
 GLOBAL ACCESS CATALOGUE
 Permission 1 --- N RolePermission N --- 1 Role
                                             |
-                                            | N
-                                  MembershipRole
+                                      role_id FK
                                             |
                                   BusinessMembership
 
@@ -95,7 +94,7 @@ OPTIONAL OUTLET SCOPE
 BusinessMembership --- OutletAccess --- Outlet
 ~~~ 
 
-The map is conceptual. MembershipRole and OutletAccess are tenant-linked records and must carry business_id.
+The map is conceptual. OutletAccess is tenant-linked and must carry business_id. BusinessMembership stores the direct role_id selected under CORE-04.
 
 ## 5. Proposed schema inventory
 
@@ -285,26 +284,17 @@ Initial candidate roles: owner, admin, manager, cashier, viewer. Names are not p
 
 Unique constraint: (role_id, permission_id). Role/permission mappings should be version-controlled reference data; changes need review because they affect access across businesses.
 
-### 7.4 MembershipRole — two alternatives
+### 7.4 Membership role storage — direct role field (approved)
 
-**Option A: direct role field on BusinessMembership.** Simpler, fewer joins, best if MVP guarantees exactly one role and role history is not needed.
+Per owner-approved CORE-04 Option A, `role_id` is stored directly on BusinessMembership. This enforces one effective role per membership in MVP and avoids a separate MembershipRole join table.
 
-**Option B: separate access_membership_role table.** More flexible for assignment history or future multiple roles, but adds joins and constraints.
-
-Proposed separate-table fields:
-
-| Field | Type | Required | Purpose |
-|---|---|---:|---|
-| id | UUID | Yes | Primary key |
-| business_id | UUID | Yes | Tenant key |
-| membership_id | UUID | Yes | Membership receiving role |
-| role_id | UUID | Yes | Global role |
-| assigned_by_membership_id | UUID | No | Same-business assigning actor |
-| created_at | timestamptz | Yes | Assignment time |
-
-If Option B is chosen, membership and assigning actor must be constrained to the same business; role must be active; duplicate active assignment is prevented; MVP enforces one active role per membership. The draft does not silently choose the more complex table.
-
-**Recommendation for owner decision:** Option A for MVP unless role assignment history is a confirmed requirement. Keep audit history in the dedicated audit design rather than adding speculative role-assignment complexity.
+Constraints and rules:
+- `role_id` references the global Role catalogue.
+- Role must be active when assigned and when authorization is evaluated.
+- Role changes require same-business authorization and a controlled service transaction.
+- Assignment actor, previous role, new role and timestamp are captured by the dedicated audit design.
+- A membership cannot hold multiple simultaneous roles in MVP.
+- Do not create `access_membership_role` for MVP. Revisit only through a separately reviewed architecture change if multiple concurrent roles become a proven requirement.
 
 ### 7.5 OutletAccess — outlet scope
 
@@ -329,7 +319,7 @@ Whether outlet restriction is needed in MVP and this default rule require owner 
 | Outlet | Business | Business exists |
 | RolePermission | Role | Role exists |
 | RolePermission | Permission | Permission exists |
-| MembershipRole | BusinessMembership | Same business_id |
+| BusinessMembership role assignment | BusinessMembership | Same business_id |
 | MembershipRole | Role | Role exists |
 | MembershipRole | assigning membership | Same business_id |
 | OutletAccess | BusinessMembership | Same business_id |
