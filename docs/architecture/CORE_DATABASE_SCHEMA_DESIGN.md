@@ -130,7 +130,7 @@ Names are logical proposals, not final Django db_table commitments.
 | created_at | timestamptz | Yes | UTC creation instant |
 | updated_at | timestamptz | Yes | UTC update instant |
 
-*At least one usable login/contact identifier may ultimately be required, but authentication policy must decide whether email, phone or both are mandatory. Do not add a database check yet.
+*Email and phone are nullable at core-schema level. Per owner decision CORE-01, at least one identifier (email or phone) must be verified before the account is eligible for authenticated use. Exact verification lifecycle and enforcement belong to the authentication design. Do not add a database check in this core schema.
 
 Rules:
 - User has no single business_id.
@@ -140,7 +140,7 @@ Rules:
 - Deactivation does not delete memberships or business data.
 - Business-specific preferences belong elsewhere only when justified.
 
-**CORE-01 proposal:** keep email and phone nullable at core-schema level; the authentication checkpoint enforces the approved verified-identifier requirement.
+**CORE-01 — OWNER DECISION: OPTION D (APPROVED).** Keep both email and phone nullable at core-schema level. At least one of the two identifiers must be verified before the account is eligible for authenticated use. Both may be present, but neither is individually mandatory. Verification lifecycle and exact enforcement are defined in the authentication checkpoint. WhatsApp contact-number policy is not implicitly the same as verified login-phone policy.
 
 ### 6.2 Business — tenant root
 
@@ -495,7 +495,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 
 | ID | Decision | Draft recommendation |
 |---|---|---|
-| CORE-01 | User email/phone nullability | Nullable in core schema; auth checkpoint decides verified identifier requirement |
+| CORE-01 | User email/phone nullability | **OWNER APPROVED — OPTION D:** both nullable in core schema; at least one verified email or phone required for authenticated use; verification enforcement in auth design |
 | CORE-02 | Email/phone uniqueness | Defer normalization and uniqueness to auth design |
 | CORE-03 | Membership cardinality | One row per user/business |
 | CORE-04 | Role storage | Prefer direct role_id on BusinessMembership for MVP; separate table only if history/multi-role need is real |
@@ -514,6 +514,12 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 **Separate assignment table:** supports history/future multiple roles but adds joins and constraints.
 
 Current product needs owner/admin/manager/cashier/viewer access, not proven multiple simultaneous roles. Draft recommends direct role_id on membership unless the owner confirms role history/multiple roles is needed. Audit history should be handled by the audit design, not speculative schema complexity.
+
+### Owner decision log
+
+| Decision ID | Owner decision | Status |
+|---|---|---|
+| CORE-01 | Option D — email and phone both nullable at core-schema level; at least one must be verified before authenticated use. Both may be present. WhatsApp contact number is distinct from verified login phone. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
