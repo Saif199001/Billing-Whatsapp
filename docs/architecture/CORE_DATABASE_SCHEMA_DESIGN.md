@@ -163,7 +163,7 @@ Rules:
 - Every tenant-owned child references this Business.
 - active permits normal operation; suspended blocks tenant operations while retaining data; closed represents controlled closure.
 - Business closure is not a cascading deletion.
-- Business timezone/currency are defaults. Outlet timezone override is optional; currency override deferred.
+- Business timezone and currency are mandatory, explicit defaults set at Business creation; do not silently infer or substitute them after creation. For an India-based Business, the creation flow may suggest `Asia/Kolkata` and `INR`, but these are suggestions rather than hard-coded global defaults. Outlet may optionally override timezone; Outlet-level currency override is out of MVP scope.
 - business_code is not globally unique until issuing policy is defined.
 - Subscription/entitlement restrictions are separate from lifecycle status.
 
@@ -499,7 +499,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-05 | Effective roles | **OWNER APPROVED:** exactly one effective role per membership in MVP; no simultaneous role combinations within one business membership |
 | CORE-06 | Custom roles | **OWNER APPROVED — OPTION A:** centrally managed system-defined roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions |
 | CORE-07 | Outlet scope default | **OWNER APPROVED — OPTION A:** no active OutletAccess restriction rows = all active outlets; one or more active rows = selected outlets only; new memberships start with all-outlet scope |
-| CORE-08 | Business timezone/currency | Explicit required defaults; optional Outlet timezone override |
+| CORE-08 | Business timezone/currency | **OWNER APPROVED — OPTION A:** Business timezone and currency are mandatory explicit values; India setup may suggest Asia/Kolkata and INR; Outlet may optionally override timezone; no Outlet currency override in MVP |
 | CORE-09 | Deletion | Controlled closure/archive, no broad cascade |
 | CORE-10 | Owner invariants | At least one active owner; transfer/last-owner rules before implementation |
 | CORE-11 | Platform staff access | Separate audited support access; no implicit tenant bypass |
@@ -523,6 +523,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-05 | Exactly one effective role per membership in MVP; no simultaneous role combinations within the same business membership; different businesses may assign different roles. | Approved by owner on 2026-12-15 |
 | CORE-06 | Option A — centrally managed system roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions; detailed permission mapping is handled in the RBAC matrix checkpoint. | Approved by owner on 2026-12-15 |
 | CORE-07 | Option A — business-wide outlet scope by default; no active OutletAccess restriction rows means all active outlets, while one or more active rows restrict access to the listed outlets; new memberships start with all-outlet scope. | Approved by owner on 2026-12-15 |
+| CORE-08 | Option A — Business timezone and currency are mandatory explicit values; India setup may suggest `Asia/Kolkata` and `INR`; Outlet timezone override is optional; Outlet currency override is excluded from MVP. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
