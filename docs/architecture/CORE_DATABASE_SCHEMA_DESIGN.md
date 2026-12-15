@@ -362,6 +362,8 @@ Deletion and closure defaults (CORE-09 Option A):
 - OutletAccess: revoke by timestamp.
 - `deleted_at`, where present, is an archive/lifecycle marker and does not authorize cascading physical deletion.
 - Any permanent purge must be a separate, explicitly authorized retention/compliance process with dependency review; it is outside ordinary Business/Outlet closure.
+**CORE-10 — OWNER DECISION: OPTION A (APPROVED).** Every active Business must always have at least one active membership assigned the active Owner role. The last active Owner cannot revoke/suspend their membership or be downgraded/reassigned to a non-Owner role. Ownership transfer must first assign the Owner role to the incoming eligible active membership, then change the previous Owner's role; the transfer is one atomic transaction so the Business is never left without an active Owner. Concurrent ownership changes must be serialized/locked or otherwise constrained so they cannot violate this invariant. Business closure is a separate controlled lifecycle path and is not treated as an ordinary owner revocation.
+
 No blanket cascade across tenant, membership, outlet, financial or customer history.
 
 ## 10. Index strategy
@@ -436,7 +438,7 @@ No RLS SQL policy is authored or activated here. Exact policies and Neon pooler 
 5. Commit ownership relationship atomically.
 6. Record audit event through the audit architecture.
 
-Business must not be left ownerless due to a partial workflow. Ownership transfer and last-owner protection require explicit policy.
+Business must not be left ownerless due to a partial workflow. Per CORE-10 Option A, every active Business must have at least one active Owner membership. The last active Owner cannot be revoked, suspended or downgraded. Ownership transfer assigns the incoming eligible active membership as Owner before changing the previous Owner, all within one atomic transaction. The implementation must protect against concurrent transfers/revocations that could otherwise leave the Business ownerless.
 
 ### Add member
 1. Verify actor's member-management permission in same Business.
@@ -487,6 +489,10 @@ Business must not be left ownerless due to a partial workflow. Ownership transfe
 21. Role/permission changes invalidate or version authorization decisions.
 22. Pooled connection tenant context isolated when RLS is later enabled.
 23. Runtime DB role cannot bypass RLS when security gate is implemented.
+24. The last active Owner cannot be revoked, suspended or downgraded while the Business remains active.
+25. Ownership transfer assigns the incoming Owner before changing the previous Owner, atomically; injected failure rolls back the entire transfer.
+26. Concurrent owner transfers/revocations cannot leave an active Business with zero active Owners.
+27. A newly created active Business cannot commit without an active Owner membership.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -503,7 +509,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-07 | Outlet scope default | **OWNER APPROVED — OPTION A:** no active OutletAccess restriction rows = all active outlets; one or more active rows = selected outlets only; new memberships start with all-outlet scope |
 | CORE-08 | Business timezone/currency | **OWNER APPROVED — OPTION A:** Business timezone and currency are mandatory explicit values; India setup may suggest Asia/Kolkata and INR; Outlet may optionally override timezone; no Outlet currency override in MVP |
 | CORE-09 | Deletion | **OWNER APPROVED — OPTION A:** controlled Business closure and Outlet closure/inactivation; preserve historical/financial records; no blanket cascading deletion; exceptional purge is a separate retention/compliance workflow |
-| CORE-10 | Owner invariants | At least one active owner; transfer/last-owner rules before implementation |
+| CORE-10 | Owner invariants | **OWNER APPROVED — OPTION A:** every active Business has at least one active Owner; last-owner revocation/suspension/downgrade blocked; transfer is atomic and assigns incoming Owner first |
 | CORE-11 | Platform staff access | Separate audited support access; no implicit tenant bypass |
 | CORE-12 | Business code | Optional; no global uniqueness absent issuing policy |
 
@@ -527,6 +533,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-07 | Option A — business-wide outlet scope by default; no active OutletAccess restriction rows means all active outlets, while one or more active rows restrict access to the listed outlets; new memberships start with all-outlet scope. | Approved by owner on 2026-12-15 |
 | CORE-08 | Option A — Business timezone and currency are mandatory explicit values; India setup may suggest `Asia/Kolkata` and `INR`; Outlet timezone override is optional; Outlet currency override is excluded from MVP. | Approved by owner on 2026-12-15 |
 | CORE-09 | Option A — controlled Business closure and Outlet closure/inactivation; preserve historical and financial records; no blanket cascading deletion; any permanent purge requires a separate explicitly authorized retention/compliance workflow. | Approved by owner on 2026-12-15 |
+| CORE-10 | Option A — every active Business must retain at least one active Owner; block last-owner revocation/suspension/downgrade; ownership transfer assigns the incoming Owner first and changes the previous Owner in one atomic transaction. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
