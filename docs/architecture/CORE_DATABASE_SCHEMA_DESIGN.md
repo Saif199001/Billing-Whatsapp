@@ -184,8 +184,13 @@ Rules:
 | created_at | timestamptz | Yes | UTC creation instant |
 | updated_at | timestamptz | Yes | UTC update instant |
 | revoked_at | timestamptz | No | Revocation instant |
+| role_id | UUID FK | Yes* | One effective role for this membership; references global Role catalogue |
+
+*Role assignment is required for an active membership. The exact creation/activation transaction must ensure the membership and role are created/assigned atomically.
 
 Required unique constraint: (business_id, user_id), one membership per user/business. **CORE-03 — OWNER DECISION (APPROVED):** this cardinality is locked. A user may have memberships in multiple businesses, but may have only one membership record per business. Rejoining after revocation/reactivation follows the same membership record and lifecycle; do not create duplicate rows.
+
+**CORE-04 — OWNER DECISION: OPTION A (APPROVED).** Store one `role_id` directly on BusinessMembership. Each membership has exactly one effective role in MVP. Do not create a separate MembershipRole table for MVP. Role changes update the membership's role assignment; historical attribution belongs in the dedicated audit design, not a speculative role-assignment table.
 
 Rules:
 1. Membership is usable only if User, Business and Membership are all active.
@@ -334,7 +339,7 @@ Whether outlet restriction is needed in MVP and this default rule require owner 
 A normal FK to a globally unique UUID does not by itself express same-tenant ownership. Proposed pattern:
 - BusinessMembership exposes unique (business_id, id).
 - Outlet exposes unique (business_id, id).
-- MembershipRole references membership through (business_id, membership_id).
+- No MembershipRole table is created in MVP (CORE-04 Option A).
 - OutletAccess references both membership and outlet through tenant-aware composite FKs.
 - Same-business actor references use the same pattern.
 
@@ -351,7 +356,8 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 | Permission | code | Global unique |
 | Role | code | Global unique |
 | RolePermission | (role_id, permission_id) | Unique |
-| MembershipRole | active role assignment | One active role per membership if Option B |
+| BusinessMembership | role_id | Required single effective role; references global Role |
+| MembershipRole | N/A | Not created in MVP (CORE-04 Option A) |
 | OutletAccess | active grant | Unique active membership/outlet pair |
 
 Simple checks: non-empty trimmed Business/Outlet names; allowed lifecycle status values; revoked_at not before created_at; joined_at populated on activation; valid stable currency/country/timezone values at service boundary; no grant to inactive outlet.
@@ -382,7 +388,7 @@ No blanket cascade across tenant, membership, outlet, financial or customer hist
 | Permission | unique code | Permission lookup |
 | Role | unique code | Role lookup |
 | RolePermission | unique (role_id, permission_id) | Permission resolution |
-| MembershipRole | (business_id, membership_id) | Role lookup if Option B |
+| BusinessMembership | (business_id, role_id, status) | Role-based membership lookup if query patterns justify it |
 | OutletAccess | (business_id, membership_id, revoked_at) | Effective outlet scope |
 | OutletAccess | (business_id, outlet_id, revoked_at) | Outlet access lookup |
 
@@ -475,7 +481,7 @@ Business must not be left ownerless due to a partial workflow. Ownership transfe
 6. inactive User denied.
 7. suspended/closed Business denies normal operations.
 8. Outlet from B cannot be attached to A's record.
-9. MembershipRole cannot reference membership from another Business.
+9. The direct BusinessMembership.role_id cannot be used to bypass business membership authorization; role assignment must be authorized within that membership's Business.
 10. OutletAccess cannot link A membership to B outlet.
 11. Client cannot self-assign owner/admin by submitting role ID.
 12. Member cannot grant role they are not allowed to assign.
@@ -500,7 +506,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-01 | User email/phone nullability | **OWNER APPROVED — OPTION D:** both nullable in core schema; at least one verified email or phone required for authenticated use; verification enforcement in auth design |
 | CORE-02 | Email/phone uniqueness | **OWNER APPROVED:** globally unique when non-null; email case-insensitive/canonical; phone E.164; NULL allowed; verification lifecycle in auth design |
 | CORE-03 | Membership cardinality | **OWNER APPROVED:** one membership row per (business_id, user_id); multiple businesses per user allowed; reactivation uses same membership record |
-| CORE-04 | Role storage | Prefer direct role_id on BusinessMembership for MVP; separate table only if history/multi-role need is real |
+| CORE-04 | Role storage | **OWNER APPROVED — OPTION A:** direct role_id on BusinessMembership; exactly one effective role per membership in MVP; no MembershipRole table; history via audit design |
 | CORE-05 | Effective roles | One per membership in MVP |
 | CORE-06 | Custom roles | Centrally managed system roles only initially |
 | CORE-07 | Outlet scope default | No grants = all outlets; any grants = selected outlets only |
@@ -515,7 +521,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 **Direct role field:** simplest, fewer joins, suitable for strict one-role MVP.  
 **Separate assignment table:** supports history/future multiple roles but adds joins and constraints.
 
-Current product needs owner/admin/manager/cashier/viewer access, not proven multiple simultaneous roles. Draft recommends direct role_id on membership unless the owner confirms role history/multiple roles is needed. Audit history should be handled by the audit design, not speculative schema complexity.
+Current product needs owner/admin/manager/cashier/viewer access, not proven multiple simultaneous roles. Owner approved direct role_id on BusinessMembership (Option A). Audit history is handled by the audit design, not a separate MembershipRole table.
 
 ### Owner decision log
 
@@ -524,6 +530,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-01 | Option D — email and phone both nullable at core-schema level; at least one must be verified before authenticated use. Both may be present. WhatsApp contact number is distinct from verified login phone. | Approved by owner on 2026-12-15 |
 | CORE-02 | Global uniqueness for each non-null email and phone; case-insensitive normalized email; E.164 phone; NULL allowed; verification is a separate concern. | Approved by owner on 2026-12-15 |
 | CORE-03 | One membership per (business_id, user_id); a user may belong to multiple businesses; reactivation reuses the existing membership row. | Approved by owner on 2026-12-15 |
+| CORE-04 | Option A — store role_id directly on BusinessMembership; one effective role per membership in MVP; no separate MembershipRole table; role-change history via audit design. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
