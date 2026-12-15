@@ -162,7 +162,7 @@ Rules:
 Rules:
 - Every tenant-owned child references this Business.
 - active permits normal operation; suspended blocks tenant operations while retaining data; closed represents controlled closure.
-- Business closure is not a cascading deletion.
+- Business closure is a controlled lifecycle transition, not a cascading deletion. A closed Business blocks normal operational activity while retaining its historical and financial records. Outlet closure/inactivation likewise preserves historical references. Any exceptional permanent purge must be a separate, explicitly authorized retention/compliance workflow; it is not part of ordinary closure.
 - Business timezone and currency are mandatory, explicit defaults set at Business creation; do not silently infer or substitute them after creation. For an India-based Business, the creation flow may suggest `Asia/Kolkata` and `INR`, but these are suggestions rather than hard-coded global defaults. Outlet may optionally override timezone; Outlet-level currency override is out of MVP scope.
 - business_code is not globally unique until issuing policy is defined.
 - Subscription/entitlement restrictions are separate from lifecycle status.
@@ -353,13 +353,15 @@ Simple checks: non-empty trimmed Business/Outlet names; allowed lifecycle status
 
 Complex cross-row lifecycle rules belong in transactional domain services plus tests, not fragile SQL checks.
 
-Deletion defaults:
+Deletion and closure defaults (CORE-09 Option A):
 - User: restrict hard deletion while memberships/audit references exist; use controlled deactivation/anonymization policy.
-- Business: restrict hard deletion while tenant data exists; controlled closure/retention.
+- Business: use controlled `closed` lifecycle status and preserve tenant, financial, customer and audit history; normal business operations are blocked after closure.
 - Membership: revoke/suspend; preserve history.
-- Outlet: inactive/closed; retain historical references.
+- Outlet: mark `inactive` or `closed`; retain historical references and prevent new normal operations against the outlet.
 - Role/Permission: deactivate rather than delete when referenced.
 - OutletAccess: revoke by timestamp.
+- `deleted_at`, where present, is an archive/lifecycle marker and does not authorize cascading physical deletion.
+- Any permanent purge must be a separate, explicitly authorized retention/compliance process with dependency review; it is outside ordinary Business/Outlet closure.
 No blanket cascade across tenant, membership, outlet, financial or customer history.
 
 ## 10. Index strategy
@@ -500,7 +502,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-06 | Custom roles | **OWNER APPROVED — OPTION A:** centrally managed system-defined roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions |
 | CORE-07 | Outlet scope default | **OWNER APPROVED — OPTION A:** no active OutletAccess restriction rows = all active outlets; one or more active rows = selected outlets only; new memberships start with all-outlet scope |
 | CORE-08 | Business timezone/currency | **OWNER APPROVED — OPTION A:** Business timezone and currency are mandatory explicit values; India setup may suggest Asia/Kolkata and INR; Outlet may optionally override timezone; no Outlet currency override in MVP |
-| CORE-09 | Deletion | Controlled closure/archive, no broad cascade |
+| CORE-09 | Deletion | **OWNER APPROVED — OPTION A:** controlled Business closure and Outlet closure/inactivation; preserve historical/financial records; no blanket cascading deletion; exceptional purge is a separate retention/compliance workflow |
 | CORE-10 | Owner invariants | At least one active owner; transfer/last-owner rules before implementation |
 | CORE-11 | Platform staff access | Separate audited support access; no implicit tenant bypass |
 | CORE-12 | Business code | Optional; no global uniqueness absent issuing policy |
@@ -524,6 +526,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-06 | Option A — centrally managed system roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions; detailed permission mapping is handled in the RBAC matrix checkpoint. | Approved by owner on 2026-12-15 |
 | CORE-07 | Option A — business-wide outlet scope by default; no active OutletAccess restriction rows means all active outlets, while one or more active rows restrict access to the listed outlets; new memberships start with all-outlet scope. | Approved by owner on 2026-12-15 |
 | CORE-08 | Option A — Business timezone and currency are mandatory explicit values; India setup may suggest `Asia/Kolkata` and `INR`; Outlet timezone override is optional; Outlet currency override is excluded from MVP. | Approved by owner on 2026-12-15 |
+| CORE-09 | Option A — controlled Business closure and Outlet closure/inactivation; preserve historical and financial records; no blanket cascading deletion; any permanent purge requires a separate explicitly authorized retention/compliance workflow. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
