@@ -158,12 +158,12 @@ Rules:
 | default_currency | char(3) | Yes | ISO 4217 code; explicit default |
 | created_at | timestamptz | Yes | UTC creation instant |
 | updated_at | timestamptz | Yes | UTC update instant |
-| deleted_at | timestamptz | No | Optional archive marker |
 
 Rules:
 - Every tenant-owned child references this Business.
-- active permits normal operation; suspended blocks tenant operations while retaining data; closed represents controlled closure.
+- Business status is the authoritative lifecycle state: `active`, `suspended` or `closed`. Allowed transitions and their authorization/concurrency requirements are specified in A10.
 - Business closure is a controlled lifecycle transition, not a cascading deletion. A closed Business blocks normal operational activity while retaining its historical and financial records. Outlet closure/inactivation likewise preserves historical references. Any exceptional permanent purge must be a separate, explicitly authorized retention/compliance workflow; it is not part of ordinary closure.
+- Business lifecycle is not represented by a `deleted_at` column. Suspension and closure are explicit status values; ordinary archive/soft-delete timestamps are not part of the core Business schema.
 - Business timezone and currency are mandatory, explicit defaults set at Business creation; do not silently infer or substitute them after creation. For an India-based Business, the creation flow may suggest `Asia/Kolkata` and `INR`, but these are suggestions rather than hard-coded global defaults. Outlet may optionally override timezone; Outlet-level currency override is out of MVP scope.
 - business_code is optional and has no global uniqueness requirement in MVP. If a future issuing policy needs uniqueness within a defined scope, that policy must be separately reviewed; the Business UUID remains the authoritative identity.
 - Subscription/entitlement restrictions are separate from lifecycle status.
@@ -244,7 +244,9 @@ Rules:
 Rules:
 - Outlet belongs to exactly one Business and cannot be reassigned through normal update.
 - Unique outlet_code is scoped to business; nullable codes may repeat only when the DB's chosen constraint semantics allow it.
+- Outlet status is the authoritative lifecycle state: `active`, `inactive` or `closed`; allowed transitions and parent-Business coordination are specified in A10.
 - Inactive/closed outlets remain available for historical references.
+- Outlet lifecycle is not represented by a `deleted_at` column; archive/soft-delete timestamps are not part of the core Outlet schema.
 - Every future tenant-owned record referencing Outlet must also carry business_id and enforce same-business relationship.
 - Effective timezone is Outlet override or Business default.
 - Schema supports multiple outlets from day one; MVP UX remains appropriate for 1–3 outlets.
@@ -412,7 +414,8 @@ Deletion and closure defaults (CORE-09 Option A):
 - Outlet: mark `inactive` or `closed`; retain historical references and prevent new normal operations against the outlet.
 - Role/Permission: globally managed catalogue data. Runtime principal is SELECT-only; writes are restricted to a separate controlled migration/deployment principal. Referenced rows are protected by restrictive/no-action FK deletion semantics; retire through reviewed deactivation, never ordinary physical deletion. Role/Permission codes are immutable and never reused; RolePermission changes require reviewed catalogue releases and authorization impact/regression checks (A08).
 - OutletAccess: revoke by timestamp.
-- `deleted_at`, where present, is an archive/lifecycle marker and does not authorize cascading physical deletion.
+- Business and Outlet do not have a `deleted_at` field in the core schema. Their lifecycle is represented by explicit status state machines; a second nullable deletion marker could contradict those states and is removed from both proposed tables by A10.
+- Archival, retention expiry and permanent purge are distinct future compliance concerns. If a later requirement needs archive metadata, it must introduce a separately named field and explicit workflow in a dedicated approved design; it must not overload `deleted_at` or silently change lifecycle status.
 - Any permanent purge must be a separate, explicitly authorized retention/compliance process with dependency review; it is outside ordinary Business/Outlet closure.
 **CORE-10 — OWNER DECISION: OPTION A (APPROVED).** Every active Business must always have at least one active membership assigned the active Owner role. The last active Owner cannot revoke/suspend their membership or be downgraded/reassigned to a non-Owner role. Ownership transfer must first assign the Owner role to the incoming eligible active membership, then change the previous Owner's role; the transfer is one atomic transaction so the Business is never left without an active Owner. Concurrent ownership changes must be serialized/locked or otherwise constrained so they cannot violate this invariant. Business closure is a separate controlled lifecycle path and is not treated as an ordinary owner revocation.
 
@@ -441,6 +444,59 @@ Deletion and closure defaults (CORE-09 Option A):
 
 **Design boundary:** this is a schema/enforcement design only. It does not create trigger SQL, Django services, migrations, database objects or operational retry code in F0.1.3. Exact trigger definitions, ORM integration, Neon/PostgreSQL version compatibility and isolation/deadlock behavior must be verified in the later implementation/technical-spike gate.
 
+
+### A10 remediation — explicit Business/Outlet lifecycle state machines and archive semantics (OWNER APPROVED — OPTION A)
+
+**Purpose and authority.** Business and Outlet lifecycle is represented only by their required `status` fields. Neither table contains `deleted_at`: the field is removed from both proposed schemas because suspension/inactivation/closure are explicit, distinct states, and a second nullable deletion marker could contradict those states. Ordinary lifecycle transitions never physically delete rows or cascade into tenant, financial, customer, membership, Outlet or audit history. Archival/retention metadata, if later required, needs a separately approved design and must not reuse `deleted_at`.
+
+**Business transition matrix.**
+
+| Current state | Requested state | Result | Conditions |
+|---|---|---|---|
+| active | suspended | Allowed | Authorized Business lifecycle actor; atomically block normal tenant operations |
+| active | closed | Allowed | Authorized Business lifecycle actor; controlled closure and history preservation |
+| suspended | active | Allowed | Authorized reopen/reactivation; qualifying active Owner must exist at commit under A03 |
+| suspended | closed | Allowed | Authorized controlled closure |
+| closed | active | Allowed only as controlled reopening | Explicit reopen authorization; qualifying active Owner must exist at commit under A03 |
+| closed | suspended | Rejected | Closed is terminal until an explicit reopen to active |
+| any state | same state | Idempotent no-op | No duplicate transition event; may return current state |
+
+A closed Business can be reopened only through the controlled lifecycle path; it cannot be silently changed to suspended or treated as deleted. A03 remains independently authoritative: every Business that is active at commit must have a qualifying active Owner. A suspended or closed Business may lack one, but must establish one before becoming active.
+
+**Outlet transition matrix.**
+
+| Current state | Requested state | Result | Conditions |
+|---|---|---|---|
+| active | inactive | Allowed | Authorized same-Business Outlet lifecycle actor |
+| active | closed | Allowed | Authorized same-Business Outlet lifecycle actor; preserve history |
+| inactive | active | Allowed | Authorized reactivation while parent Business is active |
+| inactive | closed | Allowed | Authorized same-Business Outlet lifecycle actor while parent Business is active |
+| closed | active | Allowed only as controlled reopening | Explicit reactivation authorization while parent Business is active |
+| closed | inactive | Rejected | Closed is terminal until explicitly reopened to active |
+| any state | same state | Idempotent no-op | No duplicate transition event |
+
+An Outlet cannot be created, reactivated, inactivated or closed through the ordinary tenant path while its parent Business is suspended or closed. A dedicated controlled Business reopen path may restore the parent first; it does not automatically change any Outlet status.
+
+**Parent/child effective-operability rule.** An Outlet is operationally eligible only when its own status is `active` AND its parent Business status is `active`. Suspending or closing a Business does not rewrite child Outlet statuses; this preserves each Outlet's independently chosen state and history. While the parent is non-active, every Outlet is effectively unavailable regardless of its stored status. Reopening a Business does not auto-reactivate inactive or closed Outlets; only Outlets already in `active` state become eligible again. An Outlet that was active before Business suspension remains stored as active and becomes eligible again only after the Business is validly reopened. No bulk child-state mutation is implied.
+
+**Authorization contract.**
+- Every transition requires an authenticated actor and a server-resolved target Business/Outlet. Client-supplied status, business_id, actor identity or role is never sufficient authorization.
+- Business transitions require an explicit Business lifecycle-management permission in that Business context, or an explicitly authorized platform-support/break-glass workflow. Exact role-to-permission assignment is deferred to the RBAC matrix; no role is assumed to have the permission merely by its name.
+- Outlet transitions require an explicit Outlet lifecycle-management permission in the same Business and same-business Outlet verification. Exact role mapping is deferred to the RBAC matrix.
+- Reopening a Business additionally requires a qualifying active Owner by commit under A03. The controlled reopen endpoint must be available only to an actor authorized for that lifecycle operation; a closed Business does not grant general operational access.
+- Normal billing, order, payment, inventory and other operational mutations require both Business active and, when Outlet-scoped, Outlet active. Historical reads are separately governed by the relevant read permission and retention policy; closure does not itself erase history.
+
+**Transaction, locking and race contract.**
+- A Business transition runs in one transaction and locks the Business row before changing status. The A03 owner-invariant enforcement participates in the same transaction; the final state is checked at commit.
+- An Outlet transition locks its parent Business first and then the Outlet row, in that consistent order. Multi-outlet operations lock Outlet rows in deterministic UUID order after the parent lock.
+- Any operation creating a new operational record must verify Business and Outlet eligibility within its transaction, using the same parent-first locking/serialization contract or an equivalent database-enforced commit-time guard. A stale pre-transaction check or cached status is insufficient.
+- A lifecycle transition and a concurrent billing/operational write must serialize or one must fail/roll back; no operational record may commit based on a Business/Outlet state that became ineligible before commit.
+- After a successful transition, authorization and operational caches are invalidated or versioned. Cache failure must not preserve access; authoritative database state is checked and authorization fails closed.
+- Deadlock/serialization failures roll back the complete transaction and may be retried only through bounded whole-transaction retry. Exact implementation and Neon/PostgreSQL behavior are verified at the implementation/technical-spike gate.
+
+**Lifecycle history/audit integration.** Each successful non-no-op Business/Outlet status transition must append an immutable lifecycle event in the separate audit architecture. The event contract includes target type and UUID, business_id (including for Business events), previous status, new status, actor identity/type, trusted UTC event timestamp, reason code and optional reason text, and correlation/request identifier. Events are append-only and cannot be rewritten by ordinary tenant/runtime operations. Status change and required audit event must share a critical atomic boundary; if required audit persistence fails, the transition rolls back. Audit table/schema and retention remain deferred to the audit checkpoint; this section defines the required integration contract only.
+
+**Design boundary.** A10 changes this proposed schema/design and test contract only. It does not create Django models, SQL, triggers, migrations, audit tables, APIs, cache code or database objects.
 
 No blanket cascade across tenant, membership, outlet, financial or customer history.
 
@@ -512,7 +568,7 @@ For every business-scoped request:
 4. Resolve membership using both business_id and authenticated user_id.
 5. Verify membership active.
 6. Resolve role/permissions from server-controlled records.
-7. For outlet-scoped operation, verify Outlet belongs to the same active Business, is active, and membership scope permits it: `ALL_OUTLETS` permits every active same-business outlet; `SELECTED_OUTLETS` permits only an active same-business OutletAccess grant. Zero grants in `SELECTED_OUTLETS` means deny all. Reject inconsistent state (active grants in `ALL_OUTLETS`) and fail closed.
+7. Verify Business status is `active` for normal operational requests. For outlet-scoped operations, verify the Outlet belongs to that Business, Outlet status is `active`, parent Business is `active`, and membership scope permits it: `ALL_OUTLETS` permits every active same-business Outlet; `SELECTED_OUTLETS` permits only an active same-business OutletAccess grant. Zero grants in `SELECTED_OUTLETS` means deny all. Reject inconsistent state and fail closed. Lifecycle-management requests use only the controlled A10 transition path and explicit lifecycle permission.
 8. Execute domain queries with explicit tenant filters.
 9. Apply RLS as additional defense after its separate implementation gate.
 10. Record critical access/mutations under the audit design.
@@ -590,8 +646,18 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 5. Update `updated_at` through the database-managed mechanism, invalidate/version authorization cache, and append the lifecycle event to the separate audit history in the same critical transaction boundary.
 6. Reject invalid transitions or timestamp combinations; all status/timestamp changes roll back together.
 
+### Business and Outlet lifecycle transitions (A10)
+1. Resolve the Business and, for Outlet transitions, the same-Business Outlet; authenticate the actor and verify the explicit lifecycle-management permission.
+2. Lock the Business row first. For an Outlet transition, lock the Outlet row after the Business row.
+3. Validate the requested transition against the A10 state matrix; reject forbidden transitions and treat same-state requests as idempotent no-ops.
+4. For Business activation/reopening, satisfy the A03 qualifying active-Owner invariant in the same transaction before commit.
+5. For an Outlet transition, require the parent Business to be active. For normal operational writes, re-check Business and Outlet active states inside the transaction before commit.
+6. Persist status and database-managed updated_at atomically; append the immutable lifecycle event with actor, old/new state, reason and trusted event timestamp in the same critical transaction boundary.
+7. Commit, then invalidate/version relevant authorization and operational caches. Any audit failure, invariant violation, lock/serialization failure or injected exception rolls back the complete transition.
+8. Business suspension/closure does not mutate child Outlet statuses. Reopening a Business does not auto-reactivate inactive/closed Outlets.
+
 ### Add outlet
-1. Verify outlet-create permission.
+1. Verify outlet-create permission and require an active parent Business.
 2. Create Outlet with server-assigned business_id.
 3. Enforce tenant-scoped outlet code.
 4. Set timezone override only if needed.
@@ -692,6 +758,26 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 98. A09: `updated_at` is database-managed and advances on every successful membership row mutation.
 99. A09: lifecycle timestamps are trusted server/database-generated UTC instants; client-supplied timestamp values cannot forge or backdate lifecycle events.
 100. A09: injected failures roll back status and timestamp changes together; concurrent lifecycle transitions serialize or fail safely and cannot bypass A03 owner enforcement.
+101. A10: Business active→suspended and active→closed transitions require explicit lifecycle authorization, lock the Business row and preserve all historical records.
+102. A10: Business suspended→active and closed→active require the controlled reopen path and a qualifying active Owner at commit under A03.
+103. A10: Business suspended→closed is allowed with authorization; closed→suspended is rejected; same-state requests are idempotent and do not append duplicate transition events.
+104. A10: Outlet active→inactive, active→closed, inactive→active, inactive→closed and closed→active follow the approved matrix; closed→inactive is rejected.
+105. A10: Outlet reactivation/closure/inactivation is rejected while its parent Business is suspended or closed through the ordinary tenant lifecycle path.
+106. A10: Business suspension/closure does not rewrite child Outlet status; every Outlet is nevertheless operationally unavailable while its parent Business is non-active.
+107. A10: reopening a Business does not auto-reactivate inactive/closed Outlets; only Outlets already stored as active become eligible.
+108. A10: neither Business nor Outlet has a core-schema deleted_at field; status is the single lifecycle authority and no ordinary lifecycle transition physically deletes records.
+109. A10: any future archive/retention metadata requires a separately approved design and cannot overload deleted_at or conflict with status.
+110. A10: lifecycle transition actor, target, Business context, previous/new status, reason and permission are verified server-side; client-supplied identifiers/status cannot authorize a transition.
+111. A10: normal operational writes require Business active and, when Outlet-scoped, Outlet active in the same transaction; stale cached/pre-transaction state cannot authorize a commit.
+112. A10: concurrent Business closure/suspension and operational writes serialize or fail/rollback; no operational record commits after lifecycle ineligibility wins.
+113. A10: Outlet transitions lock parent Business before Outlet; multi-outlet locks use deterministic UUID order and do not introduce inconsistent lock ordering.
+114. A10: concurrent Business/Outlet lifecycle transitions serialize or fail safely; injected failures roll back status and updated_at together.
+115. A10: each successful non-no-op transition appends immutable audit history with previous/new status, actor, trusted timestamp, reason and correlation identifier.
+116. A10: required audit persistence failure rolls back the lifecycle transition; ordinary runtime/tenant paths cannot rewrite or delete lifecycle events.
+117. A10: successful lifecycle transitions invalidate/version authorization and operational caches; stale cached access fails closed.
+118. A10: Business reopen checks A03 at commit and cannot create an active ownerless Business, including under concurrent membership/User/Role changes.
+119. A10: historical reads remain subject to explicit read permissions and retention policy; closure does not cascade-delete financial/customer/audit history.
+120. A10: Business and Outlet transition permissions are explicitly mapped in the later RBAC matrix; no permission is inferred solely from role display names.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -716,6 +802,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | A07 | Foreign-key index completeness | **OWNER APPROVED — OPTION A:** explicitly declare UNIQUE (business_id, id) on BusinessMembership and Outlet as exact composite-FK parent keys; add the four missing child-side FK indexes for BusinessMembership.role_id, BusinessMembership.invited_by_membership_id, RolePermission.permission_id and OutletAccess.granted_by_membership_id; preserve existing useful indexes and document full FK-to-index coverage |
 | A08 | Central Role/Permission catalogue protection | **OWNER APPROVED — OPTION A:** centrally managed deployment-controlled catalogue; exactly five MVP Role codes; immutable, non-reusable Role/Permission codes; remove redundant is_system_role field; runtime SELECT-only privileges on Role/Permission/RolePermission; separate controlled migration/deployment writer; restrictive deletion and reviewed deactivation; mapping changes require impact assessment, authorization regression tests and cache/version invalidation |
 | A09 | BusinessMembership lifecycle timestamp consistency | **OWNER APPROVED — OPTION A:** current-state timestamps distinguish first activation, latest activation, current suspension and current revocation; joined_at is immutable; created_at is immutable; updated_at is DB-managed; status/timestamp matrix is DB-enforced where row-local; transitions are atomic; immutable event history belongs to the separate audit design |
+| A10 | Business/Outlet lifecycle state machine and archive semantics | **OWNER APPROVED — OPTION A:** explicit Business and Outlet transition matrices; status is the sole core lifecycle authority; remove deleted_at from both schemas; parent Business state gates Outlet operations; no automatic Outlet status changes on Business closure/reopen; explicit authorization, transactional locking, operational-write race protection, cache invalidation and immutable audit-event contract |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -747,6 +834,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | A07 | Option A — explicitly declare UNIQUE (business_id, id) parent keys on BusinessMembership and Outlet; add supporting child indexes for the four previously uncovered FK paths; preserve existing indexes and maintain a complete FK-to-index matrix. | Approved by owner on 2026-12-16 |
 | A08 | Option A — centrally managed, deployment-controlled Role/Permission catalogue. MVP has exactly five immutable Role codes; Permission codes are immutable and never reused; remove redundant is_system_role; runtime DB principal is SELECT-only on Role, Permission and RolePermission; separate controlled deployment principal performs reviewed catalogue releases; referenced catalogue rows cannot be physically deleted; mapping changes require impact assessment, authorization regression tests and cache/version invalidation. | Approved by owner on 2026-12-16 |
 | A09 | Option A — current-state BusinessMembership timestamps: immutable first-activation joined_at, latest last_activated_at, current suspended_at/revoked_at, immutable DB-generated created_at, DB-managed updated_at; explicit status/timestamp matrix; atomic trusted transitions; prior lifecycle events retained in separate immutable audit history. | Approved by owner on 2026-12-16 |
+| A10 | Option A — explicit Business and Outlet lifecycle state machines; remove deleted_at from both core schemas; Business status gates Outlet operability without mutating child status; controlled reactivation; explicit lifecycle authorization, parent-first transaction locks, race-safe operational writes, cache invalidation and immutable lifecycle audit-event integration. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -775,6 +863,7 @@ F0.1.3 can be design-approved only when:
 - A07 FK index completeness is resolved: exact composite parent UNIQUE keys exist for A05 targets, every FK has documented child-side index coverage where required, existing useful indexes are preserved, and no redundant index is introduced;
 - A08 catalogue protection is resolved: only the five approved MVP Role codes exist; Role/Permission codes are immutable and never reused; `is_system_role` is removed as redundant; runtime catalogue privileges are SELECT-only with a separate controlled deployment writer; restrictive deletion and reviewed deactivation are specified; mapping changes require impact assessment, authorization regression tests and cache/version invalidation;
 - A09 membership lifecycle timestamps are consistent with every supported status: first activation is preserved separately from latest activation; current suspension/revocation timestamps match current status; creation/join timestamps are immutable; updated_at and lifecycle timestamps are DB-managed; status/timestamp checks and atomic transition/audit integration are specified;
+- A10 Business and Outlet transition matrices, parent/child operability rules, deleted_at removal, explicit lifecycle authorization, transactional locking/race protection, cache invalidation and immutable audit-event integration are specified;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
 - final document is updated with owner approval and verified from GitHub.
 
