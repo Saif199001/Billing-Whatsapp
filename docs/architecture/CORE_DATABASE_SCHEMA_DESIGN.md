@@ -185,7 +185,7 @@ Rules:
 | updated_at | timestamptz | Yes | UTC update instant |
 | revoked_at | timestamptz | No | Revocation instant |
 
-Required unique constraint: (business_id, user_id), one membership per user/business.
+Required unique constraint: (business_id, user_id), one membership per user/business. **CORE-03 — OWNER DECISION (APPROVED):** this cardinality is locked. A user may have memberships in multiple businesses, but may have only one membership record per business. Rejoining after revocation/reactivation follows the same membership record and lifecycle; do not create duplicate rows.
 
 Rules:
 1. Membership is usable only if User, Business and Membership are all active.
@@ -499,7 +499,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 |---|---|---|
 | CORE-01 | User email/phone nullability | **OWNER APPROVED — OPTION D:** both nullable in core schema; at least one verified email or phone required for authenticated use; verification enforcement in auth design |
 | CORE-02 | Email/phone uniqueness | **OWNER APPROVED:** globally unique when non-null; email case-insensitive/canonical; phone E.164; NULL allowed; verification lifecycle in auth design |
-| CORE-03 | Membership cardinality | One row per user/business |
+| CORE-03 | Membership cardinality | **OWNER APPROVED:** one membership row per (business_id, user_id); multiple businesses per user allowed; reactivation uses same membership record |
 | CORE-04 | Role storage | Prefer direct role_id on BusinessMembership for MVP; separate table only if history/multi-role need is real |
 | CORE-05 | Effective roles | One per membership in MVP |
 | CORE-06 | Custom roles | Centrally managed system roles only initially |
@@ -523,6 +523,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 |---|---|---|
 | CORE-01 | Option D — email and phone both nullable at core-schema level; at least one must be verified before authenticated use. Both may be present. WhatsApp contact number is distinct from verified login phone. | Approved by owner on 2026-12-15 |
 | CORE-02 | Global uniqueness for each non-null email and phone; case-insensitive normalized email; E.164 phone; NULL allowed; verification is a separate concern. | Approved by owner on 2026-12-15 |
+| CORE-03 | One membership per (business_id, user_id); a user may belong to multiple businesses; reactivation reuses the existing membership row. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
