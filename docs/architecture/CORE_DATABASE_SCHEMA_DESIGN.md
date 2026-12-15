@@ -45,7 +45,7 @@ The design supports the locked offline-first cafe platform and its initial 1–3
 ### Excluded / deferred
 - Passwords, sessions, email/phone verification, OTP, MFA, OAuth, recovery and credential lifecycle.
 - Invitation token generation, secure token storage, delivery, acceptance API and expiry workflow.
-- Platform support/impersonation model.
+- Detailed platform support access workflow and impersonation implementation (the CORE-11 security boundary is locked; its operational schema/workflow is deferred to the dedicated support/audit design).
 - Detailed audit, outbox, idempotency and webhook schemas.
 - Registered device credentials, offline sync and conflict resolution.
 - Catalog, products, orders, bills, KOT, payments, refunds, inventory and tax.
@@ -69,6 +69,7 @@ The design supports the locked offline-first cafe platform and its initial 1–3
 - Runtime DB role is non-superuser and has no BYPASSRLS.
 - Client-supplied business/outlet IDs are selectors, never proof of authorization.
 - No per-tenant schemas or database-per-tenant routing in MVP.
+- Platform staff/support access is separate from tenant membership and must use explicit, time-bounded, purpose-bound, audited authorization; no implicit tenant bypass (CORE-11 Option A).
 - This design does not authorize implementation or RLS activation.
 
 ## 4. Proposed entity map
@@ -403,6 +404,8 @@ For every business-scoped request:
 
 Never trust client-supplied business_id, role_id or permissions; never query tenant objects by UUID alone; never accept outlet_id without same-business verification; never cache authorization across tenants without tenant and membership scope in the key; never allow stale revoked access.
 
+Platform staff access is not granted by a normal BusinessMembership and must not silently bypass tenant authorization. Any approved support access must be explicit, limited to a stated business, purpose, scope and time window, attributable to an individual staff identity, and recorded in an immutable/auditable trail. Support access must not confer or simulate Business Owner membership, and emergency access must follow a separately defined break-glass process with heightened logging and review. Exact support roles, approval workflow, data visibility, session controls and audit schema remain deferred to a dedicated platform-support/audit design.
+
 ## 12. RLS compatibility
 
 - Outlet and other tenant-owned tables carry business_id.
@@ -510,7 +513,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-08 | Business timezone/currency | **OWNER APPROVED — OPTION A:** Business timezone and currency are mandatory explicit values; India setup may suggest Asia/Kolkata and INR; Outlet may optionally override timezone; no Outlet currency override in MVP |
 | CORE-09 | Deletion | **OWNER APPROVED — OPTION A:** controlled Business closure and Outlet closure/inactivation; preserve historical/financial records; no blanket cascading deletion; exceptional purge is a separate retention/compliance workflow |
 | CORE-10 | Owner invariants | **OWNER APPROVED — OPTION A:** every active Business has at least one active Owner; last-owner revocation/suspension/downgrade blocked; transfer is atomic and assigns incoming Owner first |
-| CORE-11 | Platform staff access | Separate audited support access; no implicit tenant bypass |
+| CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | Optional; no global uniqueness absent issuing policy |
 
 ### Role storage trade-off
@@ -534,6 +537,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-08 | Option A — Business timezone and currency are mandatory explicit values; India setup may suggest `Asia/Kolkata` and `INR`; Outlet timezone override is optional; Outlet currency override is excluded from MVP. | Approved by owner on 2026-12-15 |
 | CORE-09 | Option A — controlled Business closure and Outlet closure/inactivation; preserve historical and financial records; no blanket cascading deletion; any permanent purge requires a separate explicitly authorized retention/compliance workflow. | Approved by owner on 2026-12-15 |
 | CORE-10 | Option A — every active Business must retain at least one active Owner; block last-owner revocation/suspension/downgrade; ownership transfer assigns the incoming Owner first and changes the previous Owner in one atomic transaction. | Approved by owner on 2026-12-15 |
+| CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
