@@ -253,7 +253,7 @@ Rules:
 
 Illustrative codes only: business.view, business.settings.manage, members.view, members.invite, members.manage_roles, outlets.view, outlets.create, outlets.update, catalog.view, catalog.manage, orders.view, orders.create, orders.void, reports.view.
 
-Final permission catalogue must map to actual product actions and API operations. Avoid broad admin.all permissions for ordinary users.
+Final permission catalogue must map to actual product actions and API operations. Avoid broad admin.all permissions for ordinary users. Permission `code` is an immutable, globally unique machine identifier: do not rename or reuse a code for a different meaning. A retired permission is marked inactive through a controlled catalogue release and remains reserved; physical deletion is prohibited in ordinary operations. Permission labels/descriptions may change only through reviewed releases.
 
 ### 7.2 Role definitions
 
@@ -265,14 +265,16 @@ Final permission catalogue must map to actual product actions and API operations
 | code | varchar(60) | Yes | Globally unique stable code |
 | name | varchar(100) | Yes | Display name |
 | description | varchar(300) | No | Role purpose |
-| is_system_role | boolean | Yes | Platform-managed marker |
 | is_active | boolean | Yes | Availability |
 | created_at | timestamptz | Yes | UTC timestamp |
 | updated_at | timestamptz | Yes | UTC timestamp |
 
-Initial candidate roles: owner, admin, manager, cashier, viewer. Names are not permission definitions; exact mapping needs a separate authorization matrix.
+The only permitted MVP role codes are exactly: `owner`, `admin`, `manager`, `cashier` and `viewer`. No tenant-created or other custom Role rows are allowed in MVP. These are centrally managed system roles; role names/descriptions may be revised through a reviewed catalogue release, but each code is an immutable machine identifier and must never be renamed, reassigned or repurposed. The stable `owner` code remains subject to the A03 owner invariant.
+
+The `is_system_role` field is intentionally omitted: all five MVP roles are system-managed, so a mutable boolean would be redundant and could be mistaken for an enforcement boundary. Catalogue authority is established by database privileges and the controlled release process below, not by a row flag.
 
 **CORE-06 — OWNER DECISION: OPTION A (APPROVED).** MVP uses centrally managed system-defined roles only: Owner, Admin, Manager, Cashier and Viewer. These role definitions and their permission mappings are controlled centrally by the platform; a Business owner cannot create custom roles or modify the permissions of the predefined roles. Business-specific custom roles and arbitrary permission editing are deferred to a separately reviewed future scope. The exact permission mapping for each system role remains part of the detailed RBAC permission-matrix checkpoint.
+
 
 ### 7.3 RolePermission
 
@@ -285,7 +287,18 @@ Initial candidate roles: owner, admin, manager, cashier, viewer. Names are not p
 | permission_id | UUID FK | Yes | Permission |
 | created_at | timestamptz | Yes | Assignment timestamp |
 
-Unique constraint: (role_id, permission_id). Role/permission mappings should be version-controlled reference data; changes need review because they affect access across businesses.
+Unique constraint: (role_id, permission_id). The complete mapping is centrally managed, version-controlled reference data. Additions, removals or changes to any mapping are permitted only through a reviewed catalogue release with documented rationale, before/after diff, affected-role and affected-permission analysis, authorization regression coverage, and cache/version invalidation. Business Owner/Admin actions and ordinary application APIs must never mutate this global mapping.
+
+### A08 remediation — centrally managed catalogue protection (OWNER APPROVED — OPTION A)
+
+**Authority boundary.** The Role, Permission and RolePermission tables are global platform reference data, not tenant-managed records. Business Owner/Admin permissions govern membership role assignment within their Business; they do not confer authority to create/edit/deactivate global roles, create/edit/deactivate permissions, or alter RolePermission mappings.
+
+**Database privilege boundary.** The normal runtime database principal receives SELECT-only privileges on `access_role`, `access_permission` and `access_role_permission`. It must not own these tables and must not have INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES-granting or DDL/ownership authority over them. A separate tightly controlled migration/deployment principal owns or is explicitly authorized to write these catalogue tables. Catalogue writes occur only in reviewed, version-controlled releases; credentials for that principal are not exposed to application requests, tenant users, background jobs or ordinary admin interfaces. Runtime writes to `BusinessMembership.role_id` remain allowed subject to membership authorization and lifecycle rules: read-only catalogue privileges do not prevent a child FK assignment to an existing Role.
+
+**Catalogue lifecycle.** MVP contains exactly the five approved Role codes listed in Section 7.2; custom Role rows are not supported. Role codes and Permission codes are immutable and never reused for a different semantic meaning. Role names/descriptions and Permission labels/descriptions may change only through controlled releases. RolePermission mapping changes are likewise release-controlled. Referenced Role/Permission rows are not physically deleted; foreign keys use restrictive/no-action deletion semantics, and deactivation is the ordinary retirement mechanism. Deactivation requires impact analysis across active memberships and role mappings, A03 owner-invariant validation, authorization regression tests, and cache/version invalidation. An Owner Role cannot be deactivated if doing so would violate A03. Retired codes remain reserved.
+
+**Enforcement boundary.** `is_system_role` is removed from the proposed Role schema because all MVP roles are centrally managed; it is not an authorization control. Application validation, Django admin hiding, UI restrictions or a boolean flag are not substitutes for database privileges and controlled release authority. Any future custom-role capability requires a separately approved architecture change and revised privilege model.
+
 
 ### 7.4 Membership role storage — direct role field (approved)
 
@@ -383,7 +396,7 @@ Deletion and closure defaults (CORE-09 Option A):
 - Business: use controlled `closed` lifecycle status and preserve tenant, financial, customer and audit history; normal business operations are blocked after closure.
 - Membership: revoke/suspend; preserve history.
 - Outlet: mark `inactive` or `closed`; retain historical references and prevent new normal operations against the outlet.
-- Role/Permission: deactivate rather than delete when referenced.
+- Role/Permission: globally managed catalogue data. Runtime principal is SELECT-only; writes are restricted to a separate controlled migration/deployment principal. Referenced rows are protected by restrictive/no-action FK deletion semantics; retire through reviewed deactivation, never ordinary physical deletion. Role/Permission codes are immutable and never reused; RolePermission changes require reviewed catalogue releases and authorization impact/regression checks (A08).
 - OutletAccess: revoke by timestamp.
 - `deleted_at`, where present, is an archive/lifecycle marker and does not authorize cascading physical deletion.
 - Any permanent purge must be a separate, explicitly authorized retention/compliance process with dependency review; it is outside ordinary Business/Outlet closure.
@@ -515,6 +528,7 @@ No RLS SQL policy is authored or activated here. Exact policies and Neon pooler 
 - Use explicit domain services for membership activation/revocation, role assignment and outlet-scope changes.
 - Django admin filtering is not a security boundary.
 - Use DB constraints for uniqueness and tenant integrity.
+- Treat Role, Permission and RolePermission as read-only global catalogue data at runtime. Keep catalogue tables owned/writable only by the controlled migration/deployment principal; tenant-facing APIs and admin actions must not expose catalogue DML. Runtime may assign an existing Role through BusinessMembership.role_id without write access to the referenced catalogue tables.
 - Django's generic permission framework alone is insufficient; business membership and outlet scope are explicit.
 - Verify composite FK, partial unique constraint and custom User manager behavior against selected Django/PostgreSQL versions.
 - Model clean() and serializer validation do not replace DB constraints.
@@ -634,6 +648,16 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 76. A07: the nullable granting-actor composite FK has a supporting (business_id, granted_by_membership_id) index filtered to non-NULL actor IDs.
 77. A07: existing BusinessMembership user/business, RolePermission role, and OutletAccess recipient/outlet indexes remain covered without unnecessary duplicate indexes.
 78. A07: the FK-to-index matrix identifies every FK's exact parent key and child-side supporting index, distinguishing integrity prerequisites from performance support.
+79. A08: the MVP Role catalogue contains exactly the five approved stable codes (owner, admin, manager, cashier, viewer); no custom Role rows can be created through runtime or tenant-facing paths.
+80. A08: Role codes cannot be renamed, reassigned or repurposed; names/descriptions change only through a reviewed catalogue release.
+81. A08: Business Owner/Admin and ordinary application services cannot create, update, deactivate or delete global Role rows or alter global Permission/RolePermission data.
+82. A08: the runtime database principal has SELECT-only privileges on Role, Permission and RolePermission tables, is not their owner, and cannot perform DML, TRUNCATE or DDL; the separate controlled deployment principal is the only catalogue writer.
+83. A08: runtime catalogue read-only privileges do not prevent an authorized membership service from assigning an existing Role through BusinessMembership.role_id.
+84. A08: Permission codes cannot be renamed, repurposed or reused after retirement; deactivation is controlled and preserves the code.
+85. A08: referenced Role and Permission rows cannot be physically deleted through ordinary operations; FK deletion behavior is restrictive/no-action and retirement uses controlled deactivation.
+86. A08: Role, Permission and RolePermission changes are made only through reviewed, version-controlled catalogue releases with a documented change diff and rationale.
+87. A08: each mapping or permission change includes affected-role/permission impact analysis, authorization regression coverage and authorization cache/version invalidation.
+88. A08: Owner Role deactivation remains blocked whenever it would violate the A03 active-Business qualifying-Owner invariant.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -656,6 +680,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | A05 | Same-Business FK integrity | **OWNER APPROVED — OPTION A:** define exact composite FKs for BusinessMembership inviter and OutletAccess recipient, Outlet and granting actor; optional actor IDs remain nullable, and non-NULL values must resolve within the same Business; service authorization remains separate |
 | A06 | BusinessMembership.role_id nullability | **OWNER APPROVED — OPTION A:** role_id is nullable for invited memberships; active memberships require a non-NULL role enforced by PostgreSQL; activation assigns/validates an active Role atomically; suspended/revoked memberships retain the assigned role |
 | A07 | Foreign-key index completeness | **OWNER APPROVED — OPTION A:** explicitly declare UNIQUE (business_id, id) on BusinessMembership and Outlet as exact composite-FK parent keys; add the four missing child-side FK indexes for BusinessMembership.role_id, BusinessMembership.invited_by_membership_id, RolePermission.permission_id and OutletAccess.granted_by_membership_id; preserve existing useful indexes and document full FK-to-index coverage |
+| A08 | Central Role/Permission catalogue protection | **OWNER APPROVED — OPTION A:** centrally managed deployment-controlled catalogue; exactly five MVP Role codes; immutable, non-reusable Role/Permission codes; remove redundant is_system_role field; runtime SELECT-only privileges on Role/Permission/RolePermission; separate controlled migration/deployment writer; restrictive deletion and reviewed deactivation; mapping changes require impact assessment, authorization regression tests and cache/version invalidation |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -685,6 +710,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | A05 | Option A — define exact tenant-aware composite FKs: `(business_id, invited_by_membership_id)` to BusinessMembership `(business_id, id)`; OutletAccess `(business_id, membership_id)` and `(business_id, granted_by_membership_id)` to BusinessMembership `(business_id, id)`; and OutletAccess `(business_id, outlet_id)` to Outlet `(business_id, id)`. Optional actor IDs may be NULL; non-NULL values must resolve within the same Business. Actor authorization remains a separate service check. | Approved by owner on 2026-12-16 |
 | A06 | Option A — nullable `role_id` for invited memberships; database constraint prohibits active membership with NULL role; activation validates/assigns an active Role atomically; suspension/revocation preserve assigned role. | Approved by owner on 2026-12-16 |
 | A07 | Option A — explicitly declare UNIQUE (business_id, id) parent keys on BusinessMembership and Outlet; add supporting child indexes for the four previously uncovered FK paths; preserve existing indexes and maintain a complete FK-to-index matrix. | Approved by owner on 2026-12-16 |
+| A08 | Option A — centrally managed, deployment-controlled Role/Permission catalogue. MVP has exactly five immutable Role codes; Permission codes are immutable and never reused; remove redundant is_system_role; runtime DB principal is SELECT-only on Role, Permission and RolePermission; separate controlled deployment principal performs reviewed catalogue releases; referenced catalogue rows cannot be physically deleted; mapping changes require impact assessment, authorization regression tests and cache/version invalidation. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -711,6 +737,7 @@ F0.1.3 can be design-approved only when:
 - relationship inventory matches the approved direct-role storage model and contains no stale MembershipRole relationship entries;
 - uniqueness and deletion rules are reviewed;
 - A07 FK index completeness is resolved: exact composite parent UNIQUE keys exist for A05 targets, every FK has documented child-side index coverage where required, existing useful indexes are preserved, and no redundant index is introduced;
+- A08 catalogue protection is resolved: only the five approved MVP Role codes exist; Role/Permission codes are immutable and never reused; `is_system_role` is removed as redundant; runtime catalogue privileges are SELECT-only with a separate controlled deployment writer; restrictive deletion and reviewed deactivation are specified; mapping changes require impact assessment, authorization regression tests and cache/version invalidation;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
 - final document is updated with owner approval and verified from GitHub.
 
