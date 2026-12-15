@@ -184,6 +184,7 @@ Rules:
 | updated_at | timestamptz | Yes | UTC update instant |
 | revoked_at | timestamptz | No | Revocation instant |
 | role_id | UUID FK | Yes* | One effective role for this membership; references global Role catalogue |
+| outlet_access_mode | varchar(20) | Yes | `ALL_OUTLETS` or `SELECTED_OUTLETS`; explicit outlet-scope state, default `ALL_OUTLETS` for a newly created membership |
 
 *Role assignment is required for an active membership. The exact creation/activation transaction must ensure the membership and role are created/assigned atomically.
 
@@ -303,12 +304,25 @@ Constraints and rules:
 **Proposed table:** access_outlet_access. Fields: id UUID PK; business_id UUID NOT NULL; membership_id UUID NOT NULL; outlet_id UUID NOT NULL; granted_by_membership_id UUID nullable; created_at timestamptz; revoked_at timestamptz nullable.
 
 Constraints:
-- Membership and Outlet must belong to the same business.
-- Granting actor, if present, must belong to the same business.
-- Prevent duplicate active grants for (business_id, membership_id, outlet_id).
+- Membership, Outlet and granting actor (when present) must belong to the same business; enforce with tenant-aware composite foreign keys, not application validation alone.
+- Prevent duplicate active grants for (business_id, membership_id, outlet_id); preserve revoked grant history and define re-grant as a new active grant after the prior grant is revoked.
+- A grant is effective only while its membership is active, its outlet is active, and the Business is active.
+- `ALL_OUTLETS` membership must have no active OutletAccess grants. `SELECTED_OUTLETS` membership may have one or more active grants or zero grants; zero means no outlet access.
+- Scope-mode changes and the corresponding grant creation/revocation must occur in one controlled transaction. Reject inconsistent intermediate/final states.
 - Revocation preserves history.
 
-**CORE-07 — OWNER DECISION: OPTION A (APPROVED).** A membership receives business-wide outlet scope by default, subject to its role permissions. No active OutletAccess restriction rows means access to all active outlets in that Business. Once one or more active OutletAccess rows exist for the membership, access is limited to the listed outlets only. This rule must be applied consistently in every service/query and enforced with same-business tenant checks. New memberships therefore start with all-outlet scope unless an explicit outlet restriction is configured. Do not add a competing `all_outlets` flag; the empty-set semantics are the single source of truth.
+**CORE-07 — OWNER DECISION: OPTION A (APPROVED; A01 REMEDIATION).** `BusinessMembership.outlet_access_mode` is the single source of truth for outlet scope. Allowed values are `ALL_OUTLETS` and `SELECTED_OUTLETS`; new memberships default to `ALL_OUTLETS`. In `ALL_OUTLETS`, the member may access every active Outlet in the same active Business, subject to role permissions, and no active OutletAccess grant rows may exist. In `SELECTED_OUTLETS`, the member may access only explicitly granted active Outlets in the same Business; zero active grants means zero outlet access, never business-wide access. Revoking the final selected grant does not change the mode. Returning to business-wide access requires an explicit switch to `ALL_OUTLETS`. Inactive/closed outlets and suspended/revoked memberships are always denied. The mode and grant changes must be atomic, validated and audited; authorization must fail closed.
+
+### A01 remediation — explicit outlet-scope state
+
+The previous empty-grant inference was fail-open: revoking all selected grants could accidentally restore business-wide access. The approved correction is the explicit `BusinessMembership.outlet_access_mode` field described in Section 6.3 and the OutletAccess rules in Section 7.5. The mode, not the presence/absence of grants alone, determines whether the membership is business-wide or selected-scope.
+
+Transition contract:
+- `ALL_OUTLETS` → `SELECTED_OUTLETS`: in one transaction, set the selected mode and create the requested grants. If no grants are supplied, commit a selected scope with zero outlet access; do not retain an implicit all-outlet fallback.
+- `SELECTED_OUTLETS` → `ALL_OUTLETS`: in one transaction, revoke/archive every active selected grant and set the all-outlet mode. Business-wide access is effective only after the transaction commits.
+- Grant/revoke within `SELECTED_OUTLETS`: preserve the mode. Revoking the final grant leaves zero access.
+- Any active grant found under `ALL_OUTLETS`, invalid mode, cross-business relationship, inactive outlet, or inconsistent state must be rejected or denied; authorization must fail closed.
+- Scope changes must record actor, prior/new mode, affected grants and timestamp in the audit design, and invalidate/version cached authorization decisions.
 
 ## 8. Relationships and tenant-aware constraints
 
@@ -339,7 +353,7 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 
 | Entity | Constraint | Proposed scope |
 |---|---|---|
-| User | Email/phone uniqueness | Deferred to authentication design |
+| User | Email/phone uniqueness | Global unique non-null canonical email and E.164 phone; authentication design owns verification lifecycle |
 | Business | business_code | Optional; no global uniqueness in MVP; any future scoped uniqueness requires a separately approved issuing policy |
 | BusinessMembership | (business_id, user_id) | Unique |
 | Outlet | (business_id, outlet_code) | Unique when code non-null |
@@ -347,8 +361,9 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 | Role | code | Global unique |
 | RolePermission | (role_id, permission_id) | Unique |
 | BusinessMembership | role_id | Required single effective role; references global Role |
+| BusinessMembership | outlet_access_mode | Required; allowed values `ALL_OUTLETS`, `SELECTED_OUTLETS`; default `ALL_OUTLETS` for new memberships |
 | MembershipRole | N/A | Not created in MVP (CORE-04 Option A) |
-| OutletAccess | active grant | Unique active membership/outlet pair |
+| OutletAccess | active grant | Unique active membership/outlet pair; active grants prohibited in `ALL_OUTLETS` mode |
 
 Simple checks: non-empty trimmed Business/Outlet names; allowed lifecycle status values; revoked_at not before created_at; joined_at populated on activation; valid stable currency/country/timezone values at service boundary; no grant to inactive outlet.
 
@@ -397,7 +412,7 @@ For every business-scoped request:
 4. Resolve membership using both business_id and authenticated user_id.
 5. Verify membership active.
 6. Resolve role/permissions from server-controlled records.
-7. For outlet-scoped operation, verify Outlet belongs to same Business and membership has required scope.
+7. For outlet-scoped operation, verify Outlet belongs to the same active Business, is active, and membership scope permits it: `ALL_OUTLETS` permits every active same-business outlet; `SELECTED_OUTLETS` permits only an active same-business OutletAccess grant. Zero grants in `SELECTED_OUTLETS` means deny all. Reject inconsistent state (active grants in `ALL_OUTLETS`) and fail closed.
 8. Execute domain queries with explicit tenant filters.
 9. Apply RLS as additional defense after its separate implementation gate.
 10. Record critical access/mutations under the audit design.
@@ -448,7 +463,7 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 2. Resolve global User without exposing another tenant's private identity data.
 3. Create one membership for target Business.
 4. Assign approved role.
-5. Apply all-outlet or selected-outlet scope.
+5. Set `outlet_access_mode` explicitly. Default new membership to `ALL_OUTLETS`; if restricting it, atomically switch to `SELECTED_OUTLETS` and create the selected grants in the same transaction. `SELECTED_OUTLETS` with zero grants deliberately means no outlet access.
 6. Complete invitation only through secure invitation flow.
 7. Audit actor, target, role and scope.
 
@@ -496,6 +511,14 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 25. Ownership transfer assigns the incoming Owner before changing the previous Owner, atomically; injected failure rolls back the entire transfer.
 26. Concurrent owner transfers/revocations cannot leave an active Business with zero active Owners.
 27. A newly created active Business cannot commit without an active Owner membership.
+28. A new membership defaults to `ALL_OUTLETS` and can access all active outlets in its Business, subject to role permissions.
+29. `SELECTED_OUTLETS` grants access only to explicitly granted active same-business outlets.
+30. Revoking the final active grant while in `SELECTED_OUTLETS` leaves the membership with zero outlet access; it must not restore business-wide access.
+31. Switching `SELECTED_OUTLETS` to `ALL_OUTLETS` is explicit and atomically revokes/archives active selected grants; access becomes business-wide only after commit.
+32. Switching `ALL_OUTLETS` to `SELECTED_OUTLETS` and creating grants is atomic; a zero-grant selected scope denies all outlets.
+33. Active OutletAccess grants under `ALL_OUTLETS` are rejected; inconsistent scope state fails closed.
+34. Concurrent scope changes/grant revocations cannot create an authorization state that broadens access unexpectedly.
+35. Scope-mode changes invalidate or version cached authorization decisions; stale broad access cannot survive a restriction.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -509,7 +532,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-04 | Role storage | **OWNER APPROVED — OPTION A:** direct role_id on BusinessMembership; exactly one effective role per membership in MVP; no MembershipRole table; history via audit design |
 | CORE-05 | Effective roles | **OWNER APPROVED:** exactly one effective role per membership in MVP; no simultaneous role combinations within one business membership |
 | CORE-06 | Custom roles | **OWNER APPROVED — OPTION A:** centrally managed system-defined roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions |
-| CORE-07 | Outlet scope default | **OWNER APPROVED — OPTION A:** no active OutletAccess restriction rows = all active outlets; one or more active rows = selected outlets only; new memberships start with all-outlet scope |
+| CORE-07 | Outlet scope default | **OWNER APPROVED — OPTION A (A01 REMEDIATION):** explicit `outlet_access_mode`; `ALL_OUTLETS` is default and permits all active same-business outlets with no active grants; `SELECTED_OUTLETS` permits only explicitly granted active outlets, and zero grants means zero access; scope transitions are atomic and fail closed |
 | CORE-08 | Business timezone/currency | **OWNER APPROVED — OPTION A:** Business timezone and currency are mandatory explicit values; India setup may suggest Asia/Kolkata and INR; Outlet may optionally override timezone; no Outlet currency override in MVP |
 | CORE-09 | Deletion | **OWNER APPROVED — OPTION A:** controlled Business closure and Outlet closure/inactivation; preserve historical/financial records; no blanket cascading deletion; exceptional purge is a separate retention/compliance workflow |
 | CORE-10 | Owner invariants | **OWNER APPROVED — OPTION A:** every active Business has at least one active Owner; last-owner revocation/suspension/downgrade blocked; transfer is atomic and assigns incoming Owner first |
@@ -533,7 +556,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-04 | Option A — store role_id directly on BusinessMembership; one effective role per membership in MVP; no separate MembershipRole table; role-change history via audit design. | Approved by owner on 2026-12-15 |
 | CORE-05 | Exactly one effective role per membership in MVP; no simultaneous role combinations within the same business membership; different businesses may assign different roles. | Approved by owner on 2026-12-15 |
 | CORE-06 | Option A — centrally managed system roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions; detailed permission mapping is handled in the RBAC matrix checkpoint. | Approved by owner on 2026-12-15 |
-| CORE-07 | Option A — business-wide outlet scope by default; no active OutletAccess restriction rows means all active outlets, while one or more active rows restrict access to the listed outlets; new memberships start with all-outlet scope. | Approved by owner on 2026-12-15 |
+| CORE-07 | Option A — add explicit `outlet_access_mode` to BusinessMembership. `ALL_OUTLETS` is the default and requires no active grants; `SELECTED_OUTLETS` grants only listed active same-business outlets, with zero grants meaning zero access. Scope transitions and grant changes are atomic; authorization fails closed. | Approved by owner on 2026-12-16 |
 | CORE-08 | Option A — Business timezone and currency are mandatory explicit values; India setup may suggest `Asia/Kolkata` and `INR`; Outlet timezone override is optional; Outlet currency override is excluded from MVP. | Approved by owner on 2026-12-15 |
 | CORE-09 | Option A — controlled Business closure and Outlet closure/inactivation; preserve historical and financial records; no blanket cascading deletion; any permanent purge requires a separate explicitly authorized retention/compliance workflow. | Approved by owner on 2026-12-15 |
 | CORE-10 | Option A — every active Business must retain at least one active Owner; block last-owner revocation/suspension/downgrade; ownership transfer assigns the incoming Owner first and changes the previous Owner in one atomic transaction. | Approved by owner on 2026-12-15 |
