@@ -179,7 +179,7 @@ Rules:
 | user_id | UUID FK | Yes | Global User |
 | status | varchar(20) | Yes | invited, active, suspended, revoked |
 | joined_at | timestamptz | No | Set on activation |
-| invited_by_membership_id | UUID FK | No | Optional same-business actor |
+| invited_by_membership_id | UUID FK | No | Optional same-business actor; when non-NULL, composite FK `(business_id, invited_by_membership_id)` → BusinessMembership `(business_id, id)` |
 | created_at | timestamptz | Yes | UTC creation instant |
 | updated_at | timestamptz | Yes | UTC update instant |
 | revoked_at | timestamptz | No | Revocation instant |
@@ -304,7 +304,8 @@ Constraints and rules:
 **Proposed table:** access_outlet_access. Fields: id UUID PK; business_id UUID NOT NULL; membership_id UUID NOT NULL; outlet_id UUID NOT NULL; granted_by_membership_id UUID nullable; created_at timestamptz; revoked_at timestamptz nullable.
 
 Constraints:
-- Membership, Outlet and granting actor (when present) must belong to the same business; enforce with tenant-aware composite foreign keys, not application validation alone.
+- Membership, Outlet and granting actor (when present) must belong to the same Business. Enforce the exact composite foreign keys defined in Section 8; application validation alone is insufficient.
+- `membership_id` and `outlet_id` are required. `granted_by_membership_id` is nullable; when non-NULL, its composite FK must resolve to a membership in the same Business. A NULL actor value is permitted and does not weaken the recipient/outlet constraints.
 - Prevent duplicate active grants for (business_id, membership_id, outlet_id); preserve revoked grant history and define re-grant as a new active grant after the prior grant is revoked.
 - A grant is effective only while its membership is active, its outlet is active, and the Business is active.
 - `ALL_OUTLETS` membership must have no active OutletAccess grants. `SELECTED_OUTLETS` membership may have one or more active grants or zero grants; zero means no outlet access.
@@ -336,14 +337,20 @@ Transition contract:
 | BusinessMembership (`role_id`) | Role | Global Role catalogue entry exists; no same-business composite FK |
 | OutletAccess | BusinessMembership | Same business_id |
 | OutletAccess | Outlet | Same business_id |
-| OutletAccess | granting membership | Same business_id |
+| OutletAccess (`business_id`, `membership_id`) | BusinessMembership (`business_id`, `id`) | Composite FK; recipient membership must belong to the same Business |
+| OutletAccess (`business_id`, `outlet_id`) | Outlet (`business_id`, `id`) | Composite FK; Outlet must belong to the same Business |
+| OutletAccess (`business_id`, `granted_by_membership_id`) | BusinessMembership (`business_id`, `id`) | Nullable composite FK; when actor is non-NULL, actor must belong to the same Business |
+| BusinessMembership (`business_id`, `invited_by_membership_id`) | BusinessMembership (`business_id`, `id`) | Nullable self-referencing composite FK; when inviter is non-NULL, inviter must belong to the same Business |
 
 A normal FK to a globally unique UUID does not by itself express same-tenant ownership. Proposed pattern:
-- BusinessMembership exposes unique (business_id, id).
-- Outlet exposes unique (business_id, id).
+- BusinessMembership exposes unique `(business_id, id)`; this supports both the optional self-referencing inviter FK and OutletAccess membership/actor FKs.
+- Outlet exposes unique `(business_id, id)`; this supports the OutletAccess outlet FK.
+- `BusinessMembership(business_id, invited_by_membership_id)` references `BusinessMembership(business_id, id)`; the nullable inviter ID is allowed to be NULL, but a non-NULL value must resolve within the same Business.
+- `OutletAccess(business_id, membership_id)` references `BusinessMembership(business_id, id)`.
+- `OutletAccess(business_id, outlet_id)` references `Outlet(business_id, id)`.
+- `OutletAccess(business_id, granted_by_membership_id)` references `BusinessMembership(business_id, id)`; the actor ID is nullable, but a non-NULL value must resolve within the same Business.
 - No MembershipRole table is created in MVP (CORE-04 Option A).
-- OutletAccess references both membership and outlet through tenant-aware composite FKs.
-- Same-business actor references use the same pattern.
+- These composite FKs enforce tenant consistency even for direct database writes; service-layer authorization must separately verify that inviter/granting actor is active and authorized. They do not by themselves establish permission to invite or grant access.
 
 Django's exact composite-FK support must be verified in a technical spike. If the ORM cannot express a required composite FK, use a reviewed DB-level migration/constraint strategy and test on the actual PostgreSQL version. Do not silently downgrade this to application-only validation.
 
@@ -565,6 +572,10 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 57. A03: lock ordering, deadlock handling, isolation-level behavior and whole-transaction retry are verified; retrying only a failed statement is not accepted.
 58. A04: `MembershipRole` is absent from the actual entity and relationship inventories; intentional explanatory references stating that it is not created in MVP may remain.
 59. A04: `BusinessMembership.role_id` has one direct FK to the global Role catalogue; no same-business composite FK is required or specified for that global catalogue relationship.
+60. A05: a non-NULL `BusinessMembership.invited_by_membership_id` cannot reference a membership from another Business; NULL remains valid.
+61. A05: OutletAccess recipient membership, Outlet and non-NULL granting actor must each resolve through the exact same-Business composite FK; cross-Business direct database writes are rejected.
+62. A05: nullable inviter/granting-actor values are accepted when NULL; when non-NULL, referential integrity is enforced by PostgreSQL, not only by service validation.
+63. A05: service authorization separately verifies inviter/granting actor activity and permissions; same-Business FK validity alone does not authorize the action.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -584,6 +595,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-10 | Owner invariants | **OWNER APPROVED — OPTION A:** every active Business has at least one active Owner; last-owner revocation/suspension/downgrade blocked; transfer is atomic and assigns incoming Owner first |
 | A03 | Last active Owner enforcement | **OWNER APPROVED — OPTION A:** hybrid PostgreSQL defensive Business-row locking + deferred commit-time constraint validation + transactional domain services; covers membership, User, Role and Business lifecycle mutations; deterministic multi-Business lock order; final active Business must retain a qualifying active Owner |
 | A04 | MembershipRole relationship inventory | **OWNER APPROVED — OPTION A:** remove stale MembershipRole relationship rows; retain one direct BusinessMembership.role_id → global Role FK without a same-business composite FK; preserve explicit documentation that MembershipRole is not created in MVP |
+| A05 | Same-Business FK integrity | **OWNER APPROVED — OPTION A:** define exact composite FKs for BusinessMembership inviter and OutletAccess recipient, Outlet and granting actor; optional actor IDs remain nullable, and non-NULL values must resolve within the same Business; service authorization remains separate |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -610,6 +622,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-10 | Option A — every active Business must retain at least one active Owner; block last-owner revocation/suspension/downgrade; ownership transfer assigns the incoming Owner first and changes the previous Owner in one atomic transaction. | Approved by owner on 2026-12-15 |
 | A03 | Option A — hybrid enforcement using transactional domain services, Business-row locking (including defensive database-side locking for alternate write paths), and deferrable initially deferred PostgreSQL constraint triggers validating the final commit state. Covers Business creation/activation, membership role/status changes, User deactivation and Owner Role deactivation; uses deterministic multi-Business lock order and whole-transaction rollback/retry. | Approved by owner on 2026-12-16 |
 | A04 | Option A — remove the stale MembershipRole relationship entries; represent the membership role as the direct `BusinessMembership.role_id` FK to the global Role catalogue, with no same-business composite FK; retain intentional “not created in MVP” explanatory references. | Approved by owner on 2026-12-16 |
+| A05 | Option A — define exact tenant-aware composite FKs: `(business_id, invited_by_membership_id)` to BusinessMembership `(business_id, id)`; OutletAccess `(business_id, membership_id)` and `(business_id, granted_by_membership_id)` to BusinessMembership `(business_id, id)`; and OutletAccess `(business_id, outlet_id)` to Outlet `(business_id, id)`. Optional actor IDs may be NULL; non-NULL values must resolve within the same Business. Actor authorization remains a separate service check. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -631,7 +644,7 @@ F0.1.3 can be design-approved only when:
 - role storage strategy is selected;
 - MVP role and outlet-scope semantics are approved;
 - owner/last-owner and Business lifecycle invariants have a defined, concurrency-safe enforcement contract, including initial-owner creation, User/Role lifecycle changes, closure/reopening and commit-time validation;
-- tenant-aware composite relationship requirements are accepted;
+- tenant-aware composite relationship requirements are accepted, including the exact A05 same-Business FK column mappings and nullable actor semantics;
 - relationship inventory matches the approved direct-role storage model and contains no stale MembershipRole relationship entries;
 - uniqueness, deletion and indexing rules are reviewed;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
