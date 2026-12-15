@@ -134,14 +134,14 @@ Names are logical proposals, not final Django db_table commitments.
 Rules:
 - User has no single business_id.
 - One person can be a member of multiple businesses.
-- Email and phone are globally unique when non-null, per owner-approved CORE-02. Email comparison is case-insensitive using a canonical normalized representation; phone is stored in E.164 format. Multiple users may have NULL for either optional identifier. Identifier normalization, uniqueness checks and updates must be enforced transactionally; verification status remains a separate authentication concern.
+- Email and phone are globally unique when non-null, per owner-approved CORE-02. Persist email in a trimmed, canonical case-folded form and store phone in E.164 form. Enforce email uniqueness with a PostgreSQL unique index on `LOWER(email)` filtered to non-NULL values, and phone uniqueness with a PostgreSQL unique index on `phone_e164` filtered to non-NULL values. The canonicalization service and database indexes are complementary: normalization gives consistent stored values, while the indexes are the final race-safe uniqueness authority. Multiple users may have NULL for either optional identifier. Unverified values also reserve their identifier; deactivation does not release it. Verification status and pending identifier-change workflow remain authentication concerns.
 - No plaintext passwords, OTPs, recovery tokens or provider secrets in profile fields.
 - Deactivation does not delete memberships or business data.
 - Business-specific preferences belong elsewhere only when justified.
 
 **CORE-01 — OWNER DECISION: OPTION D (APPROVED).** Keep both email and phone nullable at core-schema level. At least one of the two identifiers must be verified before the account is eligible for authenticated use. Both may be present, but neither is individually mandatory. Verification lifecycle and exact enforcement are defined in the authentication checkpoint. WhatsApp contact-number policy is not implicitly the same as verified login-phone policy.
 
-**CORE-02 — OWNER DECISION: GLOBAL UNIQUENESS (APPROVED).** Each non-null email and phone value must be globally unique across User accounts. Email is normalized/case-folded for case-insensitive comparison; phone is normalized and stored in E.164 format. NULL remains allowed for either optional field and does not conflict with another NULL. Verification state is separate from uniqueness; the authentication design must define safe claim/change/verification flows and prevent races when identifiers are assigned or updated.
+**CORE-02 — OWNER DECISION: GLOBAL UNIQUENESS (APPROVED).** Each non-null email and phone value must be globally unique across User accounts. Email is trimmed and persisted in a canonical case-folded form; PostgreSQL enforces case-insensitive uniqueness with a unique index on `LOWER(email)` where email is not NULL. Phone is normalized and stored in E.164 format; PostgreSQL enforces uniqueness with a unique index on `phone_e164` where it is not NULL. NULL remains allowed for either optional field and multiple NULL values do not conflict. Unverified identifiers also reserve their values; inactive accounts retain their identifiers. Verification is separate from uniqueness. Authentication design must define safe claim/change/verification flows; a pending identifier change must not overwrite an existing verified identifier until the new value is successfully verified. Database unique indexes are the final authority and must reject concurrent duplicate assignments.
 
 ### 6.2 Business — tenant root
 
@@ -349,11 +349,11 @@ A normal FK to a globally unique UUID does not by itself express same-tenant own
 
 Django's exact composite-FK support must be verified in a technical spike. If the ORM cannot express a required composite FK, use a reviewed DB-level migration/constraint strategy and test on the actual PostgreSQL version. Do not silently downgrade this to application-only validation.
 
-## 9. Uniqueness, checks and lifecycle
+### A02 remediation — database-enforced global identity uniqueness\n\nThe previously approved CORE-02 uniqueness decision is implemented in this design as two explicit PostgreSQL constraints, not merely as application validation:\n- Email: a unique expression index on `LOWER(email)` filtered with `WHERE email IS NOT NULL`. Email is trimmed and canonicalized before persistence. This is case-insensitive and permits multiple NULL values.\n- Phone: a unique partial index on `phone_e164` filtered with `WHERE phone_e164 IS NOT NULL`. Phone is normalized to E.164 before persistence and permits multiple NULL values.\n\nBoth constraints are global across the `accounts_user` table, not tenant-scoped. Unverified identifiers reserve their values, and inactive User records retain their identifiers. The database indexes are the final concurrency-safe authority; pre-save checks are only a user-friendly early validation and cannot replace them.\n\nIdentifier-change safety belongs to the authentication design: store a pending candidate separately from the current verified value, verify the candidate, then atomically claim it by updating the User row. If another account claims it first, the database constraint rejects the update and the current identifier remains unchanged. Pending values are not part of this core User schema. No verification state, OTP, or pending-change table is added by this checkpoint.\n\n## 9. Uniqueness, checks and lifecycle
 
 | Entity | Constraint | Proposed scope |
 |---|---|---|
-| User | Email/phone uniqueness | Global unique non-null canonical email and E.164 phone; authentication design owns verification lifecycle |
+| User | Email uniqueness | PostgreSQL unique index on `LOWER(email)` with `WHERE email IS NOT NULL`; canonical trimmed/case-folded storage; global across all Users |\n| User | Phone uniqueness | PostgreSQL unique index on `phone_e164` with `WHERE phone_e164 IS NOT NULL`; E.164 canonical storage; global across all Users |
 | Business | business_code | Optional; no global uniqueness in MVP; any future scoped uniqueness requires a separately approved issuing policy |
 | BusinessMembership | (business_id, user_id) | Unique |
 | Outlet | (business_id, outlet_code) | Unique when code non-null |
@@ -386,7 +386,7 @@ No blanket cascade across tenant, membership, outlet, financial or customer hist
 
 | Table | Proposed index | Reason |
 |---|---|---|
-| User | PK id | Global identity |
+| User | PK id | Global identity |\n| User | unique expression index on `LOWER(email)` WHERE email IS NOT NULL | Case-insensitive global email uniqueness; permits multiple NULL values |\n| User | unique partial index on `phone_e164` WHERE phone_e164 IS NOT NULL | Global E.164 phone uniqueness; permits multiple NULL values |
 | Business | PK id | Tenant resolution |
 | Business | (status, created_at) if platform listing needs it | Platform operations |
 | BusinessMembership | unique (business_id, user_id) | Membership invariant and lookup |
@@ -518,7 +518,7 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 32. Switching `ALL_OUTLETS` to `SELECTED_OUTLETS` and creating grants is atomic; a zero-grant selected scope denies all outlets.
 33. Active OutletAccess grants under `ALL_OUTLETS` are rejected; inconsistent scope state fails closed.
 34. Concurrent scope changes/grant revocations cannot create an authorization state that broadens access unexpectedly.
-35. Scope-mode changes invalidate or version cached authorization decisions; stale broad access cannot survive a restriction.
+35. Scope-mode changes invalidate or version cached authorization decisions; stale broad access cannot survive a restriction.\n36. Email uniqueness is case-insensitive: two distinct Users cannot store email values that compare equal under `LOWER(email)`.\n37. Phone uniqueness is global for non-NULL E.164 values, including across different Businesses.\n38. Multiple Users may have NULL email and/or NULL phone without conflict.\n39. Concurrent attempts to assign the same canonical email or E.164 phone result in at most one successful commit; the database unique index rejects the loser.\n40. An unverified email or phone still reserves its value and cannot be assigned to another User.\n41. Deactivating a User does not release its email or phone for reuse.\n42. A pending email/phone change cannot overwrite an existing verified identifier before the new identifier is verified; the authentication workflow must preserve the old value on failure or expiry.\n43. Application validation maps database uniqueness conflicts to a controlled response and does not expose raw database errors.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -527,7 +527,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | ID | Decision | Draft recommendation |
 |---|---|---|
 | CORE-01 | User email/phone nullability | **OWNER APPROVED — OPTION D:** both nullable in core schema; at least one verified email or phone required for authenticated use; verification enforcement in auth design |
-| CORE-02 | Email/phone uniqueness | **OWNER APPROVED:** globally unique when non-null; email case-insensitive/canonical; phone E.164; NULL allowed; verification lifecycle in auth design |
+| CORE-02 | Email/phone uniqueness | **OWNER APPROVED — OPTION A:** PostgreSQL global unique partial/expression indexes: `LOWER(email)` WHERE non-NULL and `phone_e164` WHERE non-NULL; canonical trimmed/case-folded email; E.164 phone; multiple NULLs allowed; unverified/inactive identifiers remain reserved |
 | CORE-03 | Membership cardinality | **OWNER APPROVED:** one membership row per (business_id, user_id); multiple businesses per user allowed; reactivation uses same membership record |
 | CORE-04 | Role storage | **OWNER APPROVED — OPTION A:** direct role_id on BusinessMembership; exactly one effective role per membership in MVP; no MembershipRole table; history via audit design |
 | CORE-05 | Effective roles | **OWNER APPROVED:** exactly one effective role per membership in MVP; no simultaneous role combinations within one business membership |
@@ -551,7 +551,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | Decision ID | Owner decision | Status |
 |---|---|---|
 | CORE-01 | Option D — email and phone both nullable at core-schema level; at least one must be verified before authenticated use. Both may be present. WhatsApp contact number is distinct from verified login phone. | Approved by owner on 2026-12-15 |
-| CORE-02 | Global uniqueness for each non-null email and phone; case-insensitive normalized email; E.164 phone; NULL allowed; verification is a separate concern. | Approved by owner on 2026-12-15 |
+| CORE-02 | Option A — PostgreSQL global unique expression/partial index on `LOWER(email)` where non-NULL and unique partial index on `phone_e164` where non-NULL; canonical email and E.164 phone; NULL allowed; unverified/inactive identifiers remain reserved; pending changes cannot replace verified values before successful verification. | Approved by owner on 2026-12-16 |
 | CORE-03 | One membership per (business_id, user_id); a user may belong to multiple businesses; reactivation reuses the existing membership row. | Approved by owner on 2026-12-15 |
 | CORE-04 | Option A — store role_id directly on BusinessMembership; one effective role per membership in MVP; no separate MembershipRole table; role-change history via audit design. | Approved by owner on 2026-12-15 |
 | CORE-05 | Exactly one effective role per membership in MVP; no simultaneous role combinations within the same business membership; different businesses may assign different roles. | Approved by owner on 2026-12-15 |
