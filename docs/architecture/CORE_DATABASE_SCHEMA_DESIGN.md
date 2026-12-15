@@ -342,6 +342,8 @@ Transition contract:
 | OutletAccess (`business_id`, `granted_by_membership_id`) | BusinessMembership (`business_id`, `id`) | Nullable composite FK; when actor is non-NULL, actor must belong to the same Business |
 | BusinessMembership (`business_id`, `invited_by_membership_id`) | BusinessMembership (`business_id`, `id`) | Nullable self-referencing composite FK; when inviter is non-NULL, inviter must belong to the same Business |
 
+**A07 parent-key requirement:** BusinessMembership and Outlet must each declare an explicit UNIQUE constraint on the exact column pair `(business_id, id)`. Their UUID primary keys on `id` alone do not satisfy a composite FK that references `(business_id, id)`. These parent unique keys are required for the A05 composite foreign keys to be creatable and enforceable.
+
 A normal FK to a globally unique UUID does not by itself express same-tenant ownership. Proposed pattern:
 - BusinessMembership exposes unique `(business_id, id)`; this supports both the optional self-referencing inviter FK and OutletAccess membership/actor FKs.
 - Outlet exposes unique `(business_id, id)`; this supports the OutletAccess outlet FK.
@@ -361,6 +363,8 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 | User | Email uniqueness | PostgreSQL unique index on `LOWER(email)` with `WHERE email IS NOT NULL`; canonical trimmed/case-folded storage; global across all Users |\n| User | Phone uniqueness | PostgreSQL unique index on `phone_e164` with `WHERE phone_e164 IS NOT NULL`; E.164 canonical storage; global across all Users |
 | Business | business_code | Optional; no global uniqueness in MVP; any future scoped uniqueness requires a separately approved issuing policy |
 | BusinessMembership | (business_id, user_id) | Unique |
+| BusinessMembership | (business_id, id) | Explicit UNIQUE parent key required by A05 same-Business composite FKs; in addition to the UUID primary key |
+| Outlet | (business_id, id) | Explicit UNIQUE parent key required by A05 same-Business composite FK; in addition to the UUID primary key |
 | Outlet | (business_id, outlet_code) | Unique when code non-null |
 | Permission | code | Global unique |
 | Role | code | Global unique |
@@ -415,24 +419,62 @@ No blanket cascade across tenant, membership, outlet, financial or customer hist
 
 ## 10. Index strategy
 
-| Table | Proposed index | Reason |
+The index design must support both normal query patterns and PostgreSQL foreign-key maintenance. PostgreSQL does not automatically create indexes on referencing (child) FK columns. A child-side index is therefore specified where it materially supports parent update/delete checks, joins or expected reverse lookups. Parent-side referenced keys must be primary/unique keys on the exact referenced columns.
+
+### 10.1 FK-to-index coverage matrix
+
+| FK relationship (child → parent) | Required parent key | Supporting child index | Coverage |
+|---|---|---|---|
+| BusinessMembership.user_id → User.id | User PK (id) | (user_id, status) | Covered |
+| BusinessMembership.business_id → Business.id | Business PK (id) | UNIQUE (business_id, user_id) | Covered |
+| Outlet.business_id → Business.id | Business PK (id) | (business_id, status, name) | Covered |
+| BusinessMembership.role_id → Role.id (global FK) | Role PK (id) | (role_id) WHERE role_id IS NOT NULL | Added by A07; business_id-leading index is not sufficient for this global FK |
+| BusinessMembership (business_id, invited_by_membership_id) → BusinessMembership (business_id, id) | UNIQUE (business_id, id) | (business_id, invited_by_membership_id) WHERE invited_by_membership_id IS NOT NULL | Added by A07 |
+| RolePermission.role_id → Role.id | Role PK (id) | UNIQUE (role_id, permission_id) | Covered |
+| RolePermission.permission_id → Permission.id | Permission PK (id) | (permission_id) | Added by A07; role_id-leading unique index is not sufficient for reverse lookup/FK maintenance |
+| OutletAccess (business_id, membership_id) → BusinessMembership (business_id, id) | UNIQUE (business_id, id) | (business_id, membership_id, revoked_at) | Covered |
+| OutletAccess (business_id, outlet_id) → Outlet (business_id, id) | UNIQUE (business_id, id) | (business_id, outlet_id, revoked_at) | Covered |
+| OutletAccess (business_id, granted_by_membership_id) → BusinessMembership (business_id, id) | UNIQUE (business_id, id) | (business_id, granted_by_membership_id) WHERE granted_by_membership_id IS NOT NULL | Added by A07 |
+
+The two composite parent keys above are explicit UNIQUE constraints on BusinessMembership(business_id, id) and Outlet(business_id, id). A primary key on id alone is not a substitute for either exact composite target key.
+
+### 10.2 Complete proposed index inventory
+
+| Table | Proposed index / constraint-backed index | Reason |
 |---|---|---|
-| User | PK id | Global identity |\n| User | unique expression index on `LOWER(email)` WHERE email IS NOT NULL | Case-insensitive global email uniqueness; permits multiple NULL values |\n| User | unique partial index on `phone_e164` WHERE phone_e164 IS NOT NULL | Global E.164 phone uniqueness; permits multiple NULL values |
-| Business | PK id | Tenant resolution |
+| User | PK (id) | Global identity |
+| User | UNIQUE expression index on LOWER(email) WHERE email IS NOT NULL | Case-insensitive global email uniqueness; permits multiple NULL values |
+| User | UNIQUE partial index on phone_e164 WHERE phone_e164 IS NOT NULL | Global E.164 phone uniqueness; permits multiple NULL values |
+| Business | PK (id) | Tenant resolution |
 | Business | (status, created_at) if platform listing needs it | Platform operations |
-| BusinessMembership | unique (business_id, user_id) | Membership invariant and lookup |
+| BusinessMembership | UNIQUE (business_id, user_id) | Membership invariant and lookup |
+| BusinessMembership | UNIQUE (business_id, id) | Exact composite parent key for A05 self-reference and OutletAccess FKs |
 | BusinessMembership | (user_id, status) | User's business list |
 | BusinessMembership | (business_id, status, created_at) | Member administration |
-| Outlet | unique (business_id, outlet_code) where code non-null | Tenant-scoped code |
+| BusinessMembership | (role_id) WHERE role_id IS NOT NULL | Supports global Role FK and role lookup |
+| BusinessMembership | (business_id, invited_by_membership_id) WHERE invited_by_membership_id IS NOT NULL | Supports nullable same-Business inviter FK |
+| Outlet | PK (id) | Outlet identity |
+| Outlet | UNIQUE (business_id, id) | Exact composite parent key for A05 OutletAccess FK |
+| Outlet | UNIQUE (business_id, outlet_code) WHERE outlet_code IS NOT NULL | Tenant-scoped code |
 | Outlet | (business_id, status, name) | Outlet listing |
-| Permission | unique code | Permission lookup |
-| Role | unique code | Role lookup |
-| RolePermission | unique (role_id, permission_id) | Permission resolution |
-| BusinessMembership | (business_id, role_id, status) | Role-based membership lookup if query patterns justify it |
-| OutletAccess | (business_id, membership_id, revoked_at) | Effective outlet scope |
-| OutletAccess | (business_id, outlet_id, revoked_at) | Outlet access lookup |
+| Permission | PK (id) | Permission identity |
+| Permission | UNIQUE (code) | Permission lookup |
+| Role | PK (id) | Role identity |
+| Role | UNIQUE (code) | Role lookup |
+| RolePermission | UNIQUE (role_id, permission_id) | Role-to-permission lookup and Role FK support |
+| RolePermission | (permission_id) | Permission FK support and reverse lookup |
+| OutletAccess | (business_id, membership_id, revoked_at) | Effective outlet scope and recipient FK support |
+| OutletAccess | (business_id, outlet_id, revoked_at) | Outlet access lookup and Outlet FK support |
+| OutletAccess | (business_id, granted_by_membership_id) WHERE granted_by_membership_id IS NOT NULL | Supports nullable same-Business granting-actor FK |
 
-Final indexes must follow actual filters/sorts and be tested with representative data using EXPLAIN/ANALYZE. Avoid speculative indexes on every field.
+### 10.3 Index design rules and verification
+
+- Preserve existing useful indexes listed above; do not add duplicate indexes with equivalent leading columns and predicates.
+- A composite index supports lookups by its leading columns; (business_id, role_id, status) does not replace the global (role_id) index required for BusinessMembership.role_id → Role.id.
+- Nullable actor-FK indexes are partial on non-NULL values because NULL actor rows do not need child-side lookup support.
+- Parent composite UNIQUE constraints are referential-integrity prerequisites for the exact A05 composite FKs; child indexes support FK maintenance and query performance but do not replace those parent keys.
+- Confirm final index names, PostgreSQL predicate semantics and actual query plans during implementation using representative data and EXPLAIN (ANALYZE, BUFFERS). Do not treat this design inventory as executed DDL.
+- Reassess optional indexes against measured query patterns; do not create speculative indexes on every field.
 
 ## 11. Authorization and tenant-context contract
 
@@ -584,6 +626,15 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 69. A06: suspension and revocation preserve the last assigned role; an active membership cannot have its role cleared.
 70. A06: direct database writes cannot bypass the active-membership/non-NULL-role constraint; A03 qualifying-Owner enforcement remains independently satisfied.
 
+71. A07: BusinessMembership has an explicit UNIQUE (business_id, id) parent key that exactly supports the A05 composite self-reference and OutletAccess membership/actor FKs.
+72. A07: Outlet has an explicit UNIQUE (business_id, id) parent key that exactly supports the A05 OutletAccess composite FK.
+73. A07: BusinessMembership.role_id has a child-side index led by role_id; (business_id, role_id, status) alone is not accepted as coverage for the global Role FK.
+74. A07: the nullable inviter composite FK has a supporting (business_id, invited_by_membership_id) index filtered to non-NULL inviter IDs.
+75. A07: RolePermission.permission_id has a permission_id-leading supporting index; the role_id-leading unique index alone is not accepted.
+76. A07: the nullable granting-actor composite FK has a supporting (business_id, granted_by_membership_id) index filtered to non-NULL actor IDs.
+77. A07: existing BusinessMembership user/business, RolePermission role, and OutletAccess recipient/outlet indexes remain covered without unnecessary duplicate indexes.
+78. A07: the FK-to-index matrix identifies every FK's exact parent key and child-side supporting index, distinguishing integrity prerequisites from performance support.
+
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
 ## 16. Open decisions requiring owner review
@@ -604,6 +655,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | A04 | MembershipRole relationship inventory | **OWNER APPROVED — OPTION A:** remove stale MembershipRole relationship rows; retain one direct BusinessMembership.role_id → global Role FK without a same-business composite FK; preserve explicit documentation that MembershipRole is not created in MVP |
 | A05 | Same-Business FK integrity | **OWNER APPROVED — OPTION A:** define exact composite FKs for BusinessMembership inviter and OutletAccess recipient, Outlet and granting actor; optional actor IDs remain nullable, and non-NULL values must resolve within the same Business; service authorization remains separate |
 | A06 | BusinessMembership.role_id nullability | **OWNER APPROVED — OPTION A:** role_id is nullable for invited memberships; active memberships require a non-NULL role enforced by PostgreSQL; activation assigns/validates an active Role atomically; suspended/revoked memberships retain the assigned role |
+| A07 | Foreign-key index completeness | **OWNER APPROVED — OPTION A:** explicitly declare UNIQUE (business_id, id) on BusinessMembership and Outlet as exact composite-FK parent keys; add the four missing child-side FK indexes for BusinessMembership.role_id, BusinessMembership.invited_by_membership_id, RolePermission.permission_id and OutletAccess.granted_by_membership_id; preserve existing useful indexes and document full FK-to-index coverage |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -632,6 +684,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | A04 | Option A — remove the stale MembershipRole relationship entries; represent the membership role as the direct `BusinessMembership.role_id` FK to the global Role catalogue, with no same-business composite FK; retain intentional “not created in MVP” explanatory references. | Approved by owner on 2026-12-16 |
 | A05 | Option A — define exact tenant-aware composite FKs: `(business_id, invited_by_membership_id)` to BusinessMembership `(business_id, id)`; OutletAccess `(business_id, membership_id)` and `(business_id, granted_by_membership_id)` to BusinessMembership `(business_id, id)`; and OutletAccess `(business_id, outlet_id)` to Outlet `(business_id, id)`. Optional actor IDs may be NULL; non-NULL values must resolve within the same Business. Actor authorization remains a separate service check. | Approved by owner on 2026-12-16 |
 | A06 | Option A — nullable `role_id` for invited memberships; database constraint prohibits active membership with NULL role; activation validates/assigns an active Role atomically; suspension/revocation preserve assigned role. | Approved by owner on 2026-12-16 |
+| A07 | Option A — explicitly declare UNIQUE (business_id, id) parent keys on BusinessMembership and Outlet; add supporting child indexes for the four previously uncovered FK paths; preserve existing indexes and maintain a complete FK-to-index matrix. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -656,7 +709,8 @@ F0.1.3 can be design-approved only when:
 - tenant-aware composite relationship requirements are accepted, including the exact A05 same-Business FK column mappings and nullable actor semantics;
 - A06 role nullability is lifecycle-consistent: invited may have NULL/preassigned role, active cannot have NULL role by database constraint, activation is atomic and validates an active Role, and suspension/revocation preserve the assigned role;
 - relationship inventory matches the approved direct-role storage model and contains no stale MembershipRole relationship entries;
-- uniqueness, deletion and indexing rules are reviewed;
+- uniqueness and deletion rules are reviewed;
+- A07 FK index completeness is resolved: exact composite parent UNIQUE keys exist for A05 targets, every FK has documented child-side index coverage where required, existing useful indexes are preserved, and no redundant index is introduced;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
 - final document is updated with owner approval and verified from GitHub.
 
