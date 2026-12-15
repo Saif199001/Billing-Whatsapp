@@ -367,7 +367,7 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 
 Simple checks: non-empty trimmed Business/Outlet names; allowed lifecycle status values; revoked_at not before created_at; joined_at populated on activation; valid stable currency/country/timezone values at service boundary; no grant to inactive outlet.
 
-Complex cross-row lifecycle rules belong in transactional domain services plus tests, not fragile SQL checks.
+Complex cross-row lifecycle rules must be enforced by the appropriate combination of transactional domain services, database constraints/triggers and regression tests. In particular, the active-Business/active-Owner invariant is not a simple row-level CHECK: the approved A03 design uses transaction-scoped locking plus a deferred database constraint trigger to validate the final committed state.
 
 Deletion and closure defaults (CORE-09 Option A):
 - User: restrict hard deletion while memberships/audit references exist; use controlled deactivation/anonymization policy.
@@ -379,6 +379,32 @@ Deletion and closure defaults (CORE-09 Option A):
 - `deleted_at`, where present, is an archive/lifecycle marker and does not authorize cascading physical deletion.
 - Any permanent purge must be a separate, explicitly authorized retention/compliance process with dependency review; it is outside ordinary Business/Outlet closure.
 **CORE-10 — OWNER DECISION: OPTION A (APPROVED).** Every active Business must always have at least one active membership assigned the active Owner role. The last active Owner cannot revoke/suspend their membership or be downgraded/reassigned to a non-Owner role. Ownership transfer must first assign the Owner role to the incoming eligible active membership, then change the previous Owner's role; the transfer is one atomic transaction so the Business is never left without an active Owner. Concurrent ownership changes must be serialized/locked or otherwise constrained so they cannot violate this invariant. Business closure is a separate controlled lifecycle path and is not treated as an ordinary owner revocation.
+
+### A03 remediation — database-backed last-Owner invariant (OWNER APPROVED — OPTION A)
+
+**Invariant definition.** For every Business whose status is `active`, at least one related BusinessMembership must have `status = active`, its related User must have `is_active = true`, and its related Role must have `is_active = true` with the immutable stable role code `owner`. A suspended or closed Business is outside this active-Business invariant; transition back to `active` must satisfy the invariant before commit. An invited, suspended or revoked membership, inactive User, inactive Role, or non-Owner role does not count.
+
+**Selected enforcement pattern — hybrid database and domain-service enforcement:**
+1. Every ownership-affecting domain operation runs in one database transaction and locks the affected Business row(s) before changing ownership state. When more than one Business is affected, acquire locks in ascending Business UUID order. The supported ownership-mutation transaction isolation is PostgreSQL `READ COMMITTED`; if a deployment uses a stricter isolation level, serialization failures must be surfaced and the whole transaction retried safely rather than weakening the invariant.
+2. Defensive database-side `BEFORE` triggers acquire the same Business row locks for direct writes that affect the invariant. Membership mutations lock their Business; User activation/deactivation locks all affected active Businesses in deterministic UUID order; Role activation/deactivation or stable-code mutation locks all affected Businesses using that Role. Business lifecycle changes are serialized by the Business row itself. The trigger/locking design must be tested for deadlocks and lock ordering.
+3. Deferrable, initially deferred PostgreSQL constraint triggers validate the final transaction state at commit for affected Business IDs. They cover Business insertion or transition to `active`; membership insertion and changes to status, role or User relationship; User `is_active` changes; and Role `is_active` changes. A User or Role operation affecting multiple Businesses queues validation for every affected Business. The validator requires at least one qualifying active Owner for every affected Business that is `active` at commit.
+4. The deferred check allows a transfer to pass through a temporary intermediate state inside its transaction, but never allows an ownerless active Business to commit. A newly inserted active Business and its initial active Owner membership must be created in the same transaction; committing only the Business row fails validation.
+5. The stable Role code `owner` is treated as an immutable system identifier. Renaming or repurposing that code is not an ordinary role update and must be rejected while referenced; centrally managed role-catalogue protection is also reviewed under A08. Deactivating the Owner Role while it is required by any active Business fails the deferred invariant.
+6. Business closure is a controlled lifecycle operation. A Business may transition to `closed` without retaining an active Owner; reopening or transitioning to `active` is rejected unless a qualifying Owner exists by commit. Suspension is likewise not treated as an ordinary Owner revocation.
+7. Application services perform friendly pre-validation and return controlled errors, but PostgreSQL remains the final authority for the invariant. No API, admin path, background job or direct database write may bypass the database-side protection. Critical ownership changes are audited under the separate audit design.
+
+**Operation contracts:**
+- Last active Owner revoke, suspend, downgrade, membership reassignment or removal: reject unless another qualifying Owner is established in the same transaction.
+- Ownership transfer: lock the Business; verify the incoming membership belongs to the same Business and is active, its User is active, and the Owner Role is active; assign Owner to the incoming membership first; then downgrade/change the previous Owner; commit once. Any failure rolls back both changes.
+- User deactivation: lock every affected Business in deterministic order. Reject deactivation if it would leave any active Business without another qualifying Owner; a transfer must be completed first in the same transaction where applicable.
+- Owner Role deactivation or attempted stable-code change: reject while it would invalidate an active Business's qualifying Owner. Do not silently substitute another role.
+- Business creation: create the Business and initial active Owner membership atomically. A partially completed workflow cannot commit an active ownerless Business.
+- Business reopening: establish a qualifying active Owner before or within the same transaction that changes the Business to `active`.
+
+**Concurrency contract:** all supported ownership mutation services acquire Business row locks before writes; database-side defensive locking applies to alternate write paths; deferred commit-time validation checks the final state. Concurrent transfers, revocations, downgrades, User deactivation and Role deactivation must serialize or fail/rollback. Lock acquisition across multiple Businesses is ordered by UUID to reduce deadlocks. Deadlock/serialization errors must roll back and be handled through bounded whole-transaction retry; never retry only the final statement.
+
+**Design boundary:** this is a schema/enforcement design only. It does not create trigger SQL, Django services, migrations, database objects or operational retry code in F0.1.3. Exact trigger definitions, ORM integration, Neon/PostgreSQL version compatibility and isolation/deadlock behavior must be verified in the later implementation/technical-spike gate.
+
 
 No blanket cascade across tenant, membership, outlet, financial or customer history.
 
@@ -456,7 +482,13 @@ No RLS SQL policy is authored or activated here. Exact policies and Neon pooler 
 5. Commit ownership relationship atomically.
 6. Record audit event through the audit architecture.
 
-Business must not be left ownerless due to a partial workflow. Per CORE-10 Option A, every active Business must have at least one active Owner membership. The last active Owner cannot be revoked, suspended or downgraded. Ownership transfer assigns the incoming eligible active membership as Owner before changing the previous Owner, all within one atomic transaction. The implementation must protect against concurrent transfers/revocations that could otherwise leave the Business ownerless.
+Business must not be left ownerless due to a partial workflow. Per CORE-10 Option A and A03, every active Business must have at least one qualifying active Owner membership: active membership, active User, and active Role with stable code `owner`. The last qualifying Owner cannot be revoked, suspended, downgraded, reassigned or made inactive while the Business remains active unless another qualifying Owner is established in the same transaction. Ownership transfer locks the Business, verifies the incoming eligible membership, assigns Owner to that membership first, then changes the previous Owner, and commits atomically. Database-side defensive locking and deferred commit-time validation protect alternate write paths and concurrent operations. User deactivation and Owner Role deactivation are also covered. Business closure is a separate controlled path; reopening requires a qualifying Owner before commit.
+
+**Initial-owner transaction contract:** Business creation, initial active Owner membership creation and Owner role assignment are one transaction. The deferred invariant check runs at commit, so an active Business cannot be committed without its qualifying Owner. If any step or audit/outbox prerequisite fails, the transaction rolls back; audit persistence details remain in the dedicated audit design.
+
+**Ownership-transfer transaction contract:** acquire the Business row lock before any ownership mutation; validate same-Business membership and active User/Role; assign the incoming Owner; then downgrade or otherwise change the previous Owner; run the final invariant check at commit. A failed validation, database constraint, injected exception or audit-critical failure rolls back the entire transfer.
+
+**User/Role lifecycle contract:** deactivating a User or Owner Role must lock all affected active Businesses in ascending UUID order and preserve at least one qualifying Owner in each. If not, reject and require ownership transfer first. A Business may be closed through its separate lifecycle path; reopening it requires a qualifying Owner.
 
 ### Add member
 1. Verify actor's member-management permission in same Business.
@@ -519,6 +551,20 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 33. Active OutletAccess grants under `ALL_OUTLETS` are rejected; inconsistent scope state fails closed.
 34. Concurrent scope changes/grant revocations cannot create an authorization state that broadens access unexpectedly.
 35. Scope-mode changes invalidate or version cached authorization decisions; stale broad access cannot survive a restriction.\n36. Email uniqueness is case-insensitive: two distinct Users cannot store email values that compare equal under `LOWER(email)`.\n37. Phone uniqueness is global for non-NULL E.164 values, including across different Businesses.\n38. Multiple Users may have NULL email and/or NULL phone without conflict.\n39. Concurrent attempts to assign the same canonical email or E.164 phone result in at most one successful commit; the database unique index rejects the loser.\n40. An unverified email or phone still reserves its value and cannot be assigned to another User.\n41. Deactivating a User does not release its email or phone for reuse.\n42. A pending email/phone change cannot overwrite an existing verified identifier before the new identifier is verified; the authentication workflow must preserve the old value on failure or expiry.\n43. Application validation maps database uniqueness conflicts to a controlled response and does not expose raw database errors.
+44. A03: an active Business cannot commit without at least one active membership whose User and Owner Role are also active.
+45. A03: a last qualifying Owner cannot be revoked, suspended, downgraded, reassigned or deactivated unless another qualifying Owner is established in the same transaction.
+46. A03: an ownership transfer validates same-Business membership and active User/Role, assigns the incoming Owner first, and commits atomically.
+47. A03: an injected failure after assigning the incoming Owner or before changing the previous Owner rolls back the entire transfer.
+48. A03: concurrent transfers, revocations and downgrades serialize or fail/rollback; no committed active Business becomes ownerless.
+49. A03: User deactivation is rejected if it would leave any affected active Business without another qualifying Owner; multiple Business locks are acquired in ascending UUID order.
+50. A03: Owner Role deactivation is rejected while it would leave an active Business without a qualifying Owner.
+51. A03: changing or repurposing the stable `owner` role code cannot silently remove Owner recognition from an active Business.
+52. A03: a newly created active Business and its initial qualifying Owner must commit in one transaction; a Business-only commit is rejected.
+53. A03: transition from suspended/closed to active is rejected unless a qualifying Owner exists at commit; controlled closure itself remains allowed.
+54. A03: direct database mutations to membership, User or Role state cannot bypass the deferred invariant validation.
+55. A03: the deferred trigger validates the final transaction state, allowing a valid transfer's intermediate state but rejecting an invalid final state.
+56. A03: concurrent User deactivation or Owner Role deactivation across multiple Businesses cannot violate any affected Business invariant.
+57. A03: lock ordering, deadlock handling, isolation-level behavior and whole-transaction retry are verified; retrying only a failed statement is not accepted.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -536,6 +582,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-08 | Business timezone/currency | **OWNER APPROVED — OPTION A:** Business timezone and currency are mandatory explicit values; India setup may suggest Asia/Kolkata and INR; Outlet may optionally override timezone; no Outlet currency override in MVP |
 | CORE-09 | Deletion | **OWNER APPROVED — OPTION A:** controlled Business closure and Outlet closure/inactivation; preserve historical/financial records; no blanket cascading deletion; exceptional purge is a separate retention/compliance workflow |
 | CORE-10 | Owner invariants | **OWNER APPROVED — OPTION A:** every active Business has at least one active Owner; last-owner revocation/suspension/downgrade blocked; transfer is atomic and assigns incoming Owner first |
+| A03 | Last active Owner enforcement | **OWNER APPROVED — OPTION A:** hybrid PostgreSQL defensive Business-row locking + deferred commit-time constraint validation + transactional domain services; covers membership, User, Role and Business lifecycle mutations; deterministic multi-Business lock order; final active Business must retain a qualifying active Owner |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -560,6 +607,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-08 | Option A — Business timezone and currency are mandatory explicit values; India setup may suggest `Asia/Kolkata` and `INR`; Outlet timezone override is optional; Outlet currency override is excluded from MVP. | Approved by owner on 2026-12-15 |
 | CORE-09 | Option A — controlled Business closure and Outlet closure/inactivation; preserve historical and financial records; no blanket cascading deletion; any permanent purge requires a separate explicitly authorized retention/compliance workflow. | Approved by owner on 2026-12-15 |
 | CORE-10 | Option A — every active Business must retain at least one active Owner; block last-owner revocation/suspension/downgrade; ownership transfer assigns the incoming Owner first and changes the previous Owner in one atomic transaction. | Approved by owner on 2026-12-15 |
+| A03 | Option A — hybrid enforcement using transactional domain services, Business-row locking (including defensive database-side locking for alternate write paths), and deferrable initially deferred PostgreSQL constraint triggers validating the final commit state. Covers Business creation/activation, membership role/status changes, User deactivation and Owner Role deactivation; uses deterministic multi-Business lock order and whole-transaction rollback/retry. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -580,7 +628,7 @@ F0.1.3 can be design-approved only when:
 - User/Business/Membership/Outlet relationships are unambiguous;
 - role storage strategy is selected;
 - MVP role and outlet-scope semantics are approved;
-- owner/last-owner and business lifecycle invariants are understood;
+- owner/last-owner and Business lifecycle invariants have a defined, concurrency-safe enforcement contract, including initial-owner creation, User/Role lifecycle changes, closure/reopening and commit-time validation;
 - tenant-aware composite relationship requirements are accepted;
 - uniqueness, deletion and indexing rules are reviewed;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
