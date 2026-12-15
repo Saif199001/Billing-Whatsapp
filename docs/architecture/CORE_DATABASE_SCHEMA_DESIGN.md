@@ -183,10 +183,10 @@ Rules:
 | created_at | timestamptz | Yes | UTC creation instant |
 | updated_at | timestamptz | Yes | UTC update instant |
 | revoked_at | timestamptz | No | Revocation instant |
-| role_id | UUID FK | Yes* | One effective role for this membership; references global Role catalogue |
+| role_id | UUID FK | No (nullable) | Optional before activation; when non-NULL references the global Role catalogue |
 | outlet_access_mode | varchar(20) | Yes | `ALL_OUTLETS` or `SELECTED_OUTLETS`; explicit outlet-scope state, default `ALL_OUTLETS` for a newly created membership |
 
-*Role assignment is required for an active membership. The exact creation/activation transaction must ensure the membership and role are created/assigned atomically.
+**A06 lifecycle rule (OWNER APPROVED — OPTION A):** `role_id` is nullable at the database column level so an invited membership may be created without a final role. An invited membership may have `role_id = NULL` or a valid preassigned Role. An active membership must always have a non-NULL `role_id`; PostgreSQL must enforce the same-row invariant `status = 'active' => role_id IS NOT NULL` with a database constraint. Activation must validate that the selected Role is active and atomically assign `role_id` (if not already assigned) and change status to `active` in one transaction. If any validation or write fails, the transaction rolls back and the membership remains invited. Once assigned, the role is retained when a membership becomes suspended or revoked; suspension/revocation must not silently clear it. A role cannot be cleared from an active membership. Role activity is a cross-row condition and must be checked by the controlled service/transactional enforcement path, not represented as an ordinary row CHECK. This rule does not weaken the A03 active-Business qualifying-Owner invariant.
 
 Required unique constraint: (business_id, user_id), one membership per user/business. **CORE-03 — OWNER DECISION (APPROVED):** this cardinality is locked. A user may have memberships in multiple businesses, but may have only one membership record per business. Rejoining after revocation/reactivation follows the same membership record and lifecycle; do not create duplicate rows.
 
@@ -292,8 +292,10 @@ Unique constraint: (role_id, permission_id). Role/permission mappings should be 
 Per owner-approved CORE-04 Option A, `role_id` is stored directly on BusinessMembership. This enforces one effective role per membership in MVP and avoids a separate MembershipRole join table.
 
 Constraints and rules:
-- `role_id` references the global Role catalogue.
-- Role must be active when assigned and when authorization is evaluated.
+- `role_id` is a nullable FK to the global Role catalogue; NULL is permitted only while the membership is invited.
+- An active membership must have a non-NULL `role_id`; PostgreSQL enforces this row-local lifecycle invariant.
+- A Role must be active when assigned, when a membership is activated, and whenever authorization is evaluated. The activation service validates cross-row Role activity within the same transaction.
+- Suspended and revoked memberships retain their last assigned `role_id`; clearing a role is not a valid lifecycle transition.
 - Role changes require same-business authorization and a controlled service transaction.
 - Assignment actor, previous role, new role and timestamp are captured by the dedicated audit design.
 - A membership cannot hold multiple simultaneous roles in MVP.
@@ -363,7 +365,7 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 | Permission | code | Global unique |
 | Role | code | Global unique |
 | RolePermission | (role_id, permission_id) | Unique |
-| BusinessMembership | role_id | Required single effective role; references global Role |
+| BusinessMembership | role_id | Nullable FK to global Role; NULL permitted only for invited membership; active membership requires non-NULL role_id via database CHECK; suspended/revoked retain assigned role |
 | BusinessMembership | outlet_access_mode | Required; allowed values `ALL_OUTLETS`, `SELECTED_OUTLETS`; default `ALL_OUTLETS` for new memberships |
 | MembershipRole | N/A | Not created in MVP (CORE-04 Option A) |
 | OutletAccess | active grant | Unique active membership/outlet pair; active grants prohibited in `ALL_OUTLETS` mode |
@@ -574,6 +576,13 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 61. A05: OutletAccess recipient membership, Outlet and non-NULL granting actor must each resolve through the exact same-Business composite FK; cross-Business direct database writes are rejected.
 62. A05: nullable inviter/granting-actor values are accepted when NULL; when non-NULL, referential integrity is enforced by PostgreSQL, not only by service validation.
 63. A05: service authorization separately verifies inviter/granting actor activity and permissions; same-Business FK validity alone does not authorize the action.
+64. A06: an invited membership may be created with `role_id = NULL`; its status remains invited and it has no business access.
+65. A06: PostgreSQL rejects insertion or update that would leave `status = active` with `role_id = NULL`.
+66. A06: invitation acceptance/activation assigns or validates an active Role and changes membership status to active in one transaction.
+67. A06: activation with a missing, invalid or inactive Role is rejected and does not grant access.
+68. A06: an injected failure during role assignment/activation rolls back the transaction and leaves the membership invited.
+69. A06: suspension and revocation preserve the last assigned role; an active membership cannot have its role cleared.
+70. A06: direct database writes cannot bypass the active-membership/non-NULL-role constraint; A03 qualifying-Owner enforcement remains independently satisfied.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -594,6 +603,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | A03 | Last active Owner enforcement | **OWNER APPROVED — OPTION A:** hybrid PostgreSQL defensive Business-row locking + deferred commit-time constraint validation + transactional domain services; covers membership, User, Role and Business lifecycle mutations; deterministic multi-Business lock order; final active Business must retain a qualifying active Owner |
 | A04 | MembershipRole relationship inventory | **OWNER APPROVED — OPTION A:** remove stale MembershipRole relationship rows; retain one direct BusinessMembership.role_id → global Role FK without a same-business composite FK; preserve explicit documentation that MembershipRole is not created in MVP |
 | A05 | Same-Business FK integrity | **OWNER APPROVED — OPTION A:** define exact composite FKs for BusinessMembership inviter and OutletAccess recipient, Outlet and granting actor; optional actor IDs remain nullable, and non-NULL values must resolve within the same Business; service authorization remains separate |
+| A06 | BusinessMembership.role_id nullability | **OWNER APPROVED — OPTION A:** role_id is nullable for invited memberships; active memberships require a non-NULL role enforced by PostgreSQL; activation assigns/validates an active Role atomically; suspended/revoked memberships retain the assigned role |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -621,6 +631,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | A03 | Option A — hybrid enforcement using transactional domain services, Business-row locking (including defensive database-side locking for alternate write paths), and deferrable initially deferred PostgreSQL constraint triggers validating the final commit state. Covers Business creation/activation, membership role/status changes, User deactivation and Owner Role deactivation; uses deterministic multi-Business lock order and whole-transaction rollback/retry. | Approved by owner on 2026-12-16 |
 | A04 | Option A — remove the stale MembershipRole relationship entries; represent the membership role as the direct `BusinessMembership.role_id` FK to the global Role catalogue, with no same-business composite FK; retain intentional “not created in MVP” explanatory references. | Approved by owner on 2026-12-16 |
 | A05 | Option A — define exact tenant-aware composite FKs: `(business_id, invited_by_membership_id)` to BusinessMembership `(business_id, id)`; OutletAccess `(business_id, membership_id)` and `(business_id, granted_by_membership_id)` to BusinessMembership `(business_id, id)`; and OutletAccess `(business_id, outlet_id)` to Outlet `(business_id, id)`. Optional actor IDs may be NULL; non-NULL values must resolve within the same Business. Actor authorization remains a separate service check. | Approved by owner on 2026-12-16 |
+| A06 | Option A — nullable `role_id` for invited memberships; database constraint prohibits active membership with NULL role; activation validates/assigns an active Role atomically; suspension/revocation preserve assigned role. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -643,6 +654,7 @@ F0.1.3 can be design-approved only when:
 - MVP role and outlet-scope semantics are approved;
 - owner/last-owner and Business lifecycle invariants have a defined, concurrency-safe enforcement contract, including initial-owner creation, User/Role lifecycle changes, closure/reopening and commit-time validation;
 - tenant-aware composite relationship requirements are accepted, including the exact A05 same-Business FK column mappings and nullable actor semantics;
+- A06 role nullability is lifecycle-consistent: invited may have NULL/preassigned role, active cannot have NULL role by database constraint, activation is atomic and validates an active Role, and suspension/revocation preserve the assigned role;
 - relationship inventory matches the approved direct-role storage model and contains no stale MembershipRole relationship entries;
 - uniqueness, deletion and indexing rules are reviewed;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
