@@ -342,6 +342,8 @@ Constraints:
 - Scope-mode changes and the corresponding grant creation/revocation must occur in one controlled transaction. Reject inconsistent intermediate/final states.
 - Revocation preserves history.
 
+**A11 OutletAccess lifecycle contract (OWNER APPROVED — F01–F08):** At most one active grant exists per `(business_id, membership_id, outlet_id)`; every regrant is a new row; Outlet inactivation/closure and membership suspension/revocation revoke affected grants atomically; Business suspension preserves grants but denies access, while Business closure revokes them; grant creation requires an active Business, active `SELECTED_OUTLETS` membership, active same-Business Outlet and active authorized grantor; trusted timestamps and mandatory audit events are enforced in the same transaction. These rules supplement, and do not weaken, A01/A03/A05/A07/A09/A10.
+
 **CORE-07 — OWNER DECISION: OPTION A (APPROVED; A01 REMEDIATION).** `BusinessMembership.outlet_access_mode` is the single source of truth for outlet scope. Allowed values are `ALL_OUTLETS` and `SELECTED_OUTLETS`; new memberships default to `ALL_OUTLETS`. In `ALL_OUTLETS`, the member may access every active Outlet in the same active Business, subject to role permissions, and no active OutletAccess grant rows may exist. In `SELECTED_OUTLETS`, the member may access only explicitly granted active Outlets in the same Business; zero active grants means zero outlet access, never business-wide access. Revoking the final selected grant does not change the mode. Returning to business-wide access requires an explicit switch to `ALL_OUTLETS`. Inactive/closed outlets and suspended/revoked memberships are always denied. The mode and grant changes must be atomic, validated and audited; authorization must fail closed.
 
 ### A01 remediation — explicit outlet-scope state
@@ -401,6 +403,7 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 | BusinessMembership | outlet_access_mode | Required; allowed values `ALL_OUTLETS`, `SELECTED_OUTLETS`; default `ALL_OUTLETS` for new memberships |
 | MembershipRole | N/A | Not created in MVP (CORE-04 Option A) |
 | OutletAccess | active grant | Unique active membership/outlet pair; active grants prohibited in `ALL_OUTLETS` mode |
+| OutletAccess | active grant uniqueness | PostgreSQL partial UNIQUE index on `(business_id, membership_id, outlet_id) WHERE revoked_at IS NULL`; revoked history rows remain allowed |
 
 Simple checks: non-empty trimmed Business/Outlet names; allowed lifecycle status values; BusinessMembership lifecycle timestamp/status matrix from A09 (including timestamp ordering and the revoked-before-first-activation exception); active/suspended memberships require first-activation timestamps; invited memberships have no activation/suspension/revocation timestamps; suspended status requires suspended_at and all other statuses prohibit it; revoked status requires revoked_at and all other statuses prohibit it; created_at and joined_at are immutable; updated_at is DB-managed; valid stable currency/country/timezone values at service boundary; no grant to inactive outlet.
 
@@ -548,6 +551,7 @@ The two composite parent keys above are explicit UNIQUE constraints on BusinessM
 | OutletAccess | (business_id, membership_id, revoked_at) | Effective outlet scope and recipient FK support |
 | OutletAccess | (business_id, outlet_id, revoked_at) | Outlet access lookup and Outlet FK support |
 | OutletAccess | (business_id, granted_by_membership_id) WHERE granted_by_membership_id IS NOT NULL | Supports nullable same-Business granting-actor FK |
+| OutletAccess | UNIQUE (business_id, membership_id, outlet_id) WHERE revoked_at IS NULL | Enforces at most one active grant per membership/Outlet pair while retaining revoked historical rows |
 
 ### 10.3 Index design rules and verification
 
@@ -575,6 +579,9 @@ For every business-scoped request:
 Never trust client-supplied business_id, role_id or permissions; never query tenant objects by UUID alone; never accept outlet_id without same-business verification; never cache authorization across tenants without tenant and membership scope in the key; never allow stale revoked access.
 
 Platform staff access is not granted by a normal BusinessMembership and must not silently bypass tenant authorization. Any approved support access must be explicit, limited to a stated business, purpose, scope and time window, attributable to an individual staff identity, and recorded in an immutable/auditable trail. Support access must not confer or simulate Business Owner membership, and emergency access must follow a separately defined break-glass process with heightened logging and review. Exact support roles, approval workflow, data visibility, session controls and audit schema remain deferred to a dedicated platform-support/audit design.
+
+
+**A11 effective-authorization rule:** For `SELECTED_OUTLETS`, a grant is effective only when the Business is active, membership is active, membership remains in `SELECTED_OUTLETS` mode, Outlet is active and belongs to the same Business, and matching OutletAccess row has `revoked_at IS NULL`. For `ALL_OUTLETS`, no active grants may exist and active same-Business Outlets are eligible subject to role permissions. Business suspension denies operational access without revoking grants; reopening may make preserved grants effective again. Business closure, Outlet inactivation/closure, and membership suspension/revocation apply A11 revocation rules. Authorization checks authoritative state and fails closed; stale cache entries cannot restore access.
 
 ## 12. RLS compatibility
 
@@ -654,6 +661,25 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 6. Persist status and database-managed updated_at atomically; append the immutable lifecycle event with actor, old/new state, reason and trusted event timestamp in the same critical transaction boundary.
 7. Commit, then invalidate/version relevant authorization and operational caches. Any audit failure, invariant violation, lock/serialization failure or injected exception rolls back the complete transition.
 8. Business suspension/closure does not mutate child Outlet statuses. Reopening a Business does not auto-reactivate inactive/closed Outlets.
+
+
+### OutletAccess grant, revoke and regrant (A11)
+
+1. Resolve Business and actor from authenticated server-side context; lock Business row first.
+2. Lock recipient membership then target Outlet, followed by affected OutletAccess rows in deterministic order. Validate active Business, active recipient membership, `SELECTED_OUTLETS` mode, active same-Business Outlet, active authorized grantor and absence of an active pair.
+3. Create a fresh UUID row with database-generated immutable `created_at` and non-NULL `granted_by_membership_id` for normal user-initiated grants. Partial unique index is the final concurrency-safe duplicate guard.
+4. Persist immutable grant-created audit event in the same transaction. Validation, uniqueness or audit failure rolls back the grant.
+5. Revocation sets `revoked_at` once through a trusted DB/server path and appends immutable revocation event in the same transaction. Repeated revocation is an idempotent no-op and does not rewrite timestamp or append duplicate transition event.
+6. Regrant never reactivates or edits a revoked row; it creates a new UUID/row and preserves earlier history.
+7. Lifecycle-triggered revocations are part of the initiating Outlet, membership or Business transaction. Cache/version invalidation follows successful commit; authorization still fails closed against authoritative state.
+
+### A11 lifecycle interactions
+
+- Outlet `active → inactive` or `active → closed`: revoke every active grant for that Outlet in the same transaction as Outlet status transition. Reopening/reactivation does not restore grants; fresh grants required.
+- Membership `active → suspended` or `active → revoked`: revoke every active grant for that membership in the same transaction as membership transition. Reactivation preserves the membership row under CORE-03/A09 but requires fresh grants.
+- Business `active → suspended`: preserve active grant rows; Business status immediately denies operational access. `suspended → active` may make otherwise-valid preserved grants effective again.
+- Business `active → closed` or `suspended → closed`: revoke all remaining active grants in the same transaction as closure. Controlled reopening does not restore revoked grants; fresh grants required.
+- A03 last-qualifying-Owner guard remains authoritative: a prohibited membership transition is rejected and its proposed grant revocations roll back with it.
 
 ### Add outlet
 1. Verify outlet-create permission and require an active parent Business.
@@ -780,6 +806,63 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
+
+### A11 remediation — OutletAccess grant lifecycle (OWNER APPROVED — F01–F08)
+
+**A11-F01 — Active-grant uniqueness (Option B approved).** Enforce PostgreSQL partial unique index on `(business_id, membership_id, outlet_id) WHERE revoked_at IS NULL`. Database is final concurrency-safe authority. Multiple revoked historical rows are permitted; at most one active row may exist for a pair.
+
+**A11-F02 — Regrant history (Option B approved).** A revoked OutletAccess row is never reused or reactivated. Every regrant creates a fresh UUID and new row. Prior `created_at`, `revoked_at`, original grantor and other historical facts remain unchanged. Old/new grant events are correlatable through audit history.
+
+**A11-F03 — Outlet inactivation/closure (Option B approved).** On Outlet `active → inactive` or `active → closed`, revoke all active grants for that Outlet in the same atomic transaction as the Outlet transition. Reopening/reactivation never restores those grants; fresh grants are required.
+
+**A11-F04 — Membership suspension/revocation (Option B approved).** On membership `active → suspended` or `active → revoked`, revoke all active grants for that membership in the same atomic transaction as membership transition. Reactivation does not restore old grants; fresh grants are required. A03 last-active-Owner invariant takes precedence; if transition is prohibited, associated grant revocations roll back.
+
+**A11-F05 — Business suspension/closure (Option B approved).** Business `active → suspended` preserves active grants but immediately denies operational access while Business is non-active; `suspended → active` may make otherwise-valid preserved grants effective again. Business `active → closed` and `suspended → closed` revoke all remaining active grants atomically. Controlled reopening does not restore revoked grants; fresh grants are required.
+
+**A11-F06 — Grant creation eligibility and atomicity (approved recommendation).** Within one transaction validate: Business active; recipient membership active and `SELECTED_OUTLETS`; target Outlet active and same-Business; grantor active and explicitly authorized; no active duplicate pair. Partial unique index protects concurrent requests. Grant mutation and required audit event commit atomically; validation, uniqueness or audit failure rolls back the transaction. `ALL_OUTLETS` memberships cannot receive active grants.
+
+**A11-F07 — Timestamp and state integrity (Option B approved).** `created_at` is trusted DB-generated and immutable. `revoked_at` is set only through a trusted DB/server path and must be greater than or equal to `created_at`. A non-revoked row has `revoked_at IS NULL`; a revoked row cannot be reactivated or rewritten by ordinary operations. Repeated revocation is an idempotent no-op preserving original timestamp. Regrant is always a new row/UUID. DB constraints and controlled write-path protection prevent timestamp forgery and invalid state mutation.
+
+**A11-F08 — Audit events and grantor policy (Option B approved).** Every grant creation and revocation appends immutable audit history containing Business ID, OutletAccess ID, recipient membership ID, Outlet ID, actor identity/type, action, trusted UTC event timestamp, reason and correlation/request ID. A normal user-initiated grant requires non-NULL `granted_by_membership_id` referencing an active, authorized same-Business membership. System-initiated revocation may have a NULL human actor only when system source and reason are recorded. Original grantor is never overwritten to represent a revoker; revocation actor is recorded in the audit event. Grant mutation and mandatory audit event share one atomic boundary; audit failure rolls back the operation. Runtime/tenant paths cannot edit/delete audit history.
+
+**A11 lock, concurrency and cache contract.** All A11 operations lock Business first. Grant creation then locks recipient membership, target Outlet and affected OutletAccess rows in deterministic order; membership lifecycle locks Business then membership then grants; Outlet lifecycle locks Business then Outlet then grants; Business closure locks Business then grants. Multi-row locks use deterministic UUID order. Operation and lifecycle-triggered revocations commit or roll back together. Concurrent grant/revoke/lifecycle requests serialize or fail safely; bounded retry, if needed, retries the whole transaction only. Successful changes invalidate/version authorization caches, but cache is never authorization authority. Exact PostgreSQL/Neon lock behaviour, trigger/constraint strategy and Django composite/partial-index support are implementation-spike verification items.
+
+**A11 design boundary.** These are approved schema and transaction contracts only. They do not create SQL, triggers, Django services/models, migrations, audit tables, APIs, cache code or database objects. Audit schema details remain in F0.1.7; A11 specifies required event contract and atomic integration.
+
+
+### A11 proposed regression scenarios (tests 121–150; design-only, not executed)
+
+121. Database rejects a second active grant for the same `(business_id, membership_id, outlet_id)`.
+122. Multiple revoked historical grants for the same pair are allowed.
+123. Concurrent duplicate grant requests result in at most one active grant.
+124. Active grants cannot exist for a membership in `ALL_OUTLETS` mode.
+125. Regrant creates a fresh UUID and new row after the previous grant is revoked.
+126. Regrant never changes old row `created_at`, `revoked_at` or original grantor.
+127. Multiple grant generations remain queryable and correlatable through immutable audit history.
+128. A revoked row cannot be reactivated through ordinary update or direct runtime write.
+129. Outlet `active → inactive` revokes all its active grants in the same transaction.
+130. Outlet `active → closed` revokes all its active grants in the same transaction.
+131. Outlet reactivation does not restore revoked grants; fresh grant is required.
+132. Injected audit/database failure during Outlet transition/grant revocation rolls back both changes.
+133. Membership `active → suspended` revokes all active grants atomically.
+134. Membership `active → revoked` revokes all active grants atomically.
+135. Membership reactivation does not restore prior grants; fresh grant is required.
+136. A03 last-Owner protection rejects a prohibited membership transition and rolls back associated grant revocations.
+137. Business `active → suspended` preserves active grants but denies access while suspended.
+138. Business `suspended → active` makes preserved grants effective only if all other grant conditions remain valid.
+139. Business `active → closed` revokes all remaining active grants atomically.
+140. Business `suspended → closed` revokes all remaining active grants atomically; reopening does not restore them.
+141. Grant creation rejects inactive or closed Business.
+142. Grant creation rejects inactive, suspended or revoked recipient membership and any mode other than `SELECTED_OUTLETS`.
+143. Grant creation rejects inactive/closed or cross-Business Outlet.
+144. Grant creation rejects inactive, cross-Business or unauthorized grantor; normal user-initiated grants require non-NULL grantor membership.
+145. Database-generated `created_at` cannot be supplied or modified by untrusted client/runtime path.
+146. `revoked_at` cannot be forged/backdated and must be greater than or equal to `created_at`.
+147. Repeated revocation is idempotent and preserves original `revoked_at` without duplicate transition audit events.
+148. Grant mutation and immutable audit event commit atomically; audit failure rolls back grant creation/revocation.
+149. System-initiated revocation records system source and reason; original grantor is not overwritten by revoking actor.
+150. Combined concurrent grant creation, membership/Outlet/Business lifecycle changes and cache invalidation cannot commit duplicate grants or restore stale access; lock ordering and whole-transaction rollback/retry are verified.
+
 ## 16. Open decisions requiring owner review
 
 | ID | Decision | Draft recommendation |
@@ -802,6 +885,14 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | A08 | Central Role/Permission catalogue protection | **OWNER APPROVED — OPTION A:** centrally managed deployment-controlled catalogue; exactly five MVP Role codes; immutable, non-reusable Role/Permission codes; remove redundant is_system_role field; runtime SELECT-only privileges on Role/Permission/RolePermission; separate controlled migration/deployment writer; restrictive deletion and reviewed deactivation; mapping changes require impact assessment, authorization regression tests and cache/version invalidation |
 | A09 | BusinessMembership lifecycle timestamp consistency | **OWNER APPROVED — OPTION A:** current-state timestamps distinguish first activation, latest activation, current suspension and current revocation; joined_at is immutable; created_at is immutable; updated_at is DB-managed; status/timestamp matrix is DB-enforced where row-local; transitions are atomic; immutable event history belongs to the separate audit design |
 | A10 | Business/Outlet lifecycle state machine and archive semantics | **OWNER APPROVED — OPTION A:** explicit Business and Outlet transition matrices; status is the sole core lifecycle authority; remove deleted_at from both schemas; parent Business state gates Outlet operations; no automatic Outlet status changes on Business closure/reopen; explicit authorization, transactional locking, operational-write race protection, cache invalidation and immutable audit-event contract |
+| A11-F01 | Active OutletAccess grant uniqueness | **OWNER APPROVED — OPTION B:** PostgreSQL partial unique index on `(business_id, membership_id, outlet_id) WHERE revoked_at IS NULL`; revoked history remains allowed |
+| A11-F02 | Regrant history | **OWNER APPROVED — OPTION B:** revoked rows are never reused/reactivated; every regrant creates a new UUID/row; historical grant facts remain immutable |
+| A11-F03 | Outlet inactivation/closure | **OWNER APPROVED — OPTION B:** revoke all active grants atomically on Outlet active→inactive/closed; reactivation requires fresh grants |
+| A11-F04 | Membership suspension/revocation | **OWNER APPROVED — OPTION B:** revoke all active grants atomically on membership active→suspended/revoked; reactivation requires fresh grants; A03 owner guard remains authoritative |
+| A11-F05 | Business suspension/closure | **OWNER APPROVED — OPTION B:** suspension preserves grants but denies access; closure revokes active grants; reopening does not restore revoked grants |
+| A11-F06 | Grant creation eligibility/atomicity | **OWNER APPROVED:** validate active Business, active selected-scope membership, active same-Business Outlet, active authorized grantor and duplicate absence in one transaction; audit and grant commit atomically |
+| A11-F07 | Grant timestamp/state integrity | **OWNER APPROVED — OPTION B:** immutable DB-generated created_at; trusted revoked_at with ordering; idempotent revocation; revoked rows cannot be reactivated |
+| A11-F08 | Grant audit/grantor policy | **OWNER APPROVED — OPTION B:** immutable grant/revoke audit events; normal user grants require grantor membership; system revocation records source/reason; audit failure rolls back mutation |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -834,6 +925,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | A08 | Option A — centrally managed, deployment-controlled Role/Permission catalogue. MVP has exactly five immutable Role codes; Permission codes are immutable and never reused; remove redundant is_system_role; runtime DB principal is SELECT-only on Role, Permission and RolePermission; separate controlled deployment principal performs reviewed catalogue releases; referenced catalogue rows cannot be physically deleted; mapping changes require impact assessment, authorization regression tests and cache/version invalidation. | Approved by owner on 2026-12-16 |
 | A09 | Option A — current-state BusinessMembership timestamps: immutable first-activation joined_at, latest last_activated_at, current suspended_at/revoked_at, immutable DB-generated created_at, DB-managed updated_at; explicit status/timestamp matrix; atomic trusted transitions; prior lifecycle events retained in separate immutable audit history. | Approved by owner on 2026-12-16 |
 | A10 | Option A — explicit Business and Outlet lifecycle state machines; remove deleted_at from both core schemas; Business status gates Outlet operability without mutating child status; controlled reactivation; explicit lifecycle authorization, parent-first transaction locks, race-safe operational writes, cache invalidation and immutable lifecycle audit-event integration. | Approved by owner on 2026-12-16 |
+| A11-F01–F08 | Options B for F01–F05, F07–F08 and approved recommendation for F06 — partial unique active-grant index; immutable new-row regrant history; atomic grant revocation on Outlet inactivation/closure and membership suspension/revocation; preserve grants on Business suspension but revoke on closure; transactionally validate grant eligibility; trusted immutable timestamps; immutable atomic grant/revoke audit events and grantor/system-actor rules. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -863,6 +955,7 @@ F0.1.3 can be design-approved only when:
 - A08 catalogue protection is resolved: only the five approved MVP Role codes exist; Role/Permission codes are immutable and never reused; `is_system_role` is removed as redundant; runtime catalogue privileges are SELECT-only with a separate controlled deployment writer; restrictive deletion and reviewed deactivation are specified; mapping changes require impact assessment, authorization regression tests and cache/version invalidation;
 - A09 membership lifecycle timestamps are consistent with every supported status: first activation is preserved separately from latest activation; current suspension/revocation timestamps match current status; creation/join timestamps are immutable; updated_at and lifecycle timestamps are DB-managed; status/timestamp checks and atomic transition/audit integration are specified;
 - A10 Business and Outlet transition matrices, parent/child operability rules, deleted_at removal, explicit lifecycle authorization, transactional locking/race protection, cache invalidation and immutable audit-event integration are specified;
+- A11 OutletAccess rules are complete: partial unique active-grant index; immutable new-row regrant history; atomic revocation on Outlet inactivation/closure and membership suspension/revocation; Business suspension preserves but denies grants while closure revokes them; grant creation eligibility and transaction/lock ordering are defined; trusted timestamp/state integrity and immutable atomic grant/revoke audit events are specified; regression scenarios 121–150 are documented;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
 - final document is updated with owner approval and verified from GitHub.
 
