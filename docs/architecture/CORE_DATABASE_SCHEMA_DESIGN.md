@@ -270,7 +270,7 @@ Final permission catalogue must map to actual product actions and API operations
 
 Initial candidate roles: owner, admin, manager, cashier, viewer. Names are not permission definitions; exact mapping needs a separate authorization matrix.
 
-**MVP recommendation:** centrally managed system roles only. Business-custom roles and arbitrary permission editing are deferred.
+**CORE-06 — OWNER DECISION: OPTION A (APPROVED).** MVP uses centrally managed system-defined roles only: Owner, Admin, Manager, Cashier and Viewer. These role definitions and their permission mappings are controlled centrally by the platform; a Business owner cannot create custom roles or modify the permissions of the predefined roles. Business-specific custom roles and arbitrary permission editing are deferred to a separately reviewed future scope. The exact permission mapping for each system role remains part of the detailed RBAC permission-matrix checkpoint.
 
 ### 7.3 RolePermission
 
