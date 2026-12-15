@@ -333,9 +333,7 @@ Transition contract:
 | Outlet | Business | Business exists |
 | RolePermission | Role | Role exists |
 | RolePermission | Permission | Permission exists |
-| BusinessMembership role assignment | BusinessMembership | Same business_id |
-| MembershipRole | Role | Role exists |
-| MembershipRole | assigning membership | Same business_id |
+| BusinessMembership (`role_id`) | Role | Global Role catalogue entry exists; no same-business composite FK |
 | OutletAccess | BusinessMembership | Same business_id |
 | OutletAccess | Outlet | Same business_id |
 | OutletAccess | granting membership | Same business_id |
@@ -565,6 +563,8 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 55. A03: the deferred trigger validates the final transaction state, allowing a valid transfer's intermediate state but rejecting an invalid final state.
 56. A03: concurrent User deactivation or Owner Role deactivation across multiple Businesses cannot violate any affected Business invariant.
 57. A03: lock ordering, deadlock handling, isolation-level behavior and whole-transaction retry are verified; retrying only a failed statement is not accepted.
+58. A04: `MembershipRole` is absent from the actual entity and relationship inventories; intentional explanatory references stating that it is not created in MVP may remain.
+59. A04: `BusinessMembership.role_id` has one direct FK to the global Role catalogue; no same-business composite FK is required or specified for that global catalogue relationship.
 
 Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as executed.
 
@@ -583,6 +583,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-09 | Deletion | **OWNER APPROVED — OPTION A:** controlled Business closure and Outlet closure/inactivation; preserve historical/financial records; no blanket cascading deletion; exceptional purge is a separate retention/compliance workflow |
 | CORE-10 | Owner invariants | **OWNER APPROVED — OPTION A:** every active Business has at least one active Owner; last-owner revocation/suspension/downgrade blocked; transfer is atomic and assigns incoming Owner first |
 | A03 | Last active Owner enforcement | **OWNER APPROVED — OPTION A:** hybrid PostgreSQL defensive Business-row locking + deferred commit-time constraint validation + transactional domain services; covers membership, User, Role and Business lifecycle mutations; deterministic multi-Business lock order; final active Business must retain a qualifying active Owner |
+| A04 | MembershipRole relationship inventory | **OWNER APPROVED — OPTION A:** remove stale MembershipRole relationship rows; retain one direct BusinessMembership.role_id → global Role FK without a same-business composite FK; preserve explicit documentation that MembershipRole is not created in MVP |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -608,6 +609,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-09 | Option A — controlled Business closure and Outlet closure/inactivation; preserve historical and financial records; no blanket cascading deletion; any permanent purge requires a separate explicitly authorized retention/compliance workflow. | Approved by owner on 2026-12-15 |
 | CORE-10 | Option A — every active Business must retain at least one active Owner; block last-owner revocation/suspension/downgrade; ownership transfer assigns the incoming Owner first and changes the previous Owner in one atomic transaction. | Approved by owner on 2026-12-15 |
 | A03 | Option A — hybrid enforcement using transactional domain services, Business-row locking (including defensive database-side locking for alternate write paths), and deferrable initially deferred PostgreSQL constraint triggers validating the final commit state. Covers Business creation/activation, membership role/status changes, User deactivation and Owner Role deactivation; uses deterministic multi-Business lock order and whole-transaction rollback/retry. | Approved by owner on 2026-12-16 |
+| A04 | Option A — remove the stale MembershipRole relationship entries; represent the membership role as the direct `BusinessMembership.role_id` FK to the global Role catalogue, with no same-business composite FK; retain intentional “not created in MVP” explanatory references. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -630,6 +632,7 @@ F0.1.3 can be design-approved only when:
 - MVP role and outlet-scope semantics are approved;
 - owner/last-owner and Business lifecycle invariants have a defined, concurrency-safe enforcement contract, including initial-owner creation, User/Role lifecycle changes, closure/reopening and commit-time validation;
 - tenant-aware composite relationship requirements are accepted;
+- relationship inventory matches the approved direct-role storage model and contains no stale MembershipRole relationship entries;
 - uniqueness, deletion and indexing rules are reviewed;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
 - final document is updated with owner approval and verified from GitHub.
