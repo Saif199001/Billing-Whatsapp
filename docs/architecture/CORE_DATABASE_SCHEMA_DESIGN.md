@@ -190,6 +190,8 @@ Required unique constraint: (business_id, user_id), one membership per user/busi
 
 **CORE-04 — OWNER DECISION: OPTION A (APPROVED).** Store one `role_id` directly on BusinessMembership. Each membership has exactly one effective role in MVP. Do not create a separate MembershipRole table for MVP. Role changes update the membership's role assignment; historical attribution belongs in the dedicated audit design, not a speculative role-assignment table.
 
+**CORE-05 — OWNER DECISION (APPROVED).** Enforce exactly one effective role per membership in MVP. A user cannot simultaneously hold Owner + Admin (or any other combination) within the same BusinessMembership. This is consistent with the direct `role_id` field selected in CORE-04. Different memberships in different businesses may have different roles.
+
 Rules:
 1. Membership is usable only if User, Business and Membership are all active.
 2. Global authentication alone grants no business access.
@@ -496,7 +498,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-02 | Email/phone uniqueness | **OWNER APPROVED:** globally unique when non-null; email case-insensitive/canonical; phone E.164; NULL allowed; verification lifecycle in auth design |
 | CORE-03 | Membership cardinality | **OWNER APPROVED:** one membership row per (business_id, user_id); multiple businesses per user allowed; reactivation uses same membership record |
 | CORE-04 | Role storage | **OWNER APPROVED — OPTION A:** direct role_id on BusinessMembership; exactly one effective role per membership in MVP; no MembershipRole table; history via audit design |
-| CORE-05 | Effective roles | One per membership in MVP |
+| CORE-05 | Effective roles | **OWNER APPROVED:** exactly one effective role per membership in MVP; no simultaneous role combinations within one business membership |
 | CORE-06 | Custom roles | Centrally managed system roles only initially |
 | CORE-07 | Outlet scope default | No grants = all outlets; any grants = selected outlets only |
 | CORE-08 | Business timezone/currency | Explicit required defaults; optional Outlet timezone override |
@@ -520,6 +522,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-02 | Global uniqueness for each non-null email and phone; case-insensitive normalized email; E.164 phone; NULL allowed; verification is a separate concern. | Approved by owner on 2026-12-15 |
 | CORE-03 | One membership per (business_id, user_id); a user may belong to multiple businesses; reactivation reuses the existing membership row. | Approved by owner on 2026-12-15 |
 | CORE-04 | Option A — store role_id directly on BusinessMembership; one effective role per membership in MVP; no separate MembershipRole table; role-change history via audit design. | Approved by owner on 2026-12-15 |
+| CORE-05 | Exactly one effective role per membership in MVP; no simultaneous role combinations within the same business membership; different businesses may assign different roles. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
