@@ -307,9 +307,7 @@ Constraints:
 - Prevent duplicate active grants for (business_id, membership_id, outlet_id).
 - Revocation preserves history.
 
-**Proposed semantics:** no OutletAccess rows means business-wide outlet scope, subject to role permissions; one or more rows means access is limited to listed outlets. This must be applied consistently in every service/query. An explicit all_outlets flag is an alternative, but should not be combined with ambiguous empty-set semantics.
-
-Whether outlet restriction is needed in MVP and this default rule require owner approval.
+**CORE-07 — OWNER DECISION: OPTION A (APPROVED).** A membership receives business-wide outlet scope by default, subject to its role permissions. No active OutletAccess restriction rows means access to all active outlets in that Business. Once one or more active OutletAccess rows exist for the membership, access is limited to the listed outlets only. This rule must be applied consistently in every service/query and enforced with same-business tenant checks. New memberships therefore start with all-outlet scope unless an explicit outlet restriction is configured. Do not add a competing `all_outlets` flag; the empty-set semantics are the single source of truth.
 
 ## 8. Relationships and tenant-aware constraints
 
@@ -500,7 +498,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-04 | Role storage | **OWNER APPROVED — OPTION A:** direct role_id on BusinessMembership; exactly one effective role per membership in MVP; no MembershipRole table; history via audit design |
 | CORE-05 | Effective roles | **OWNER APPROVED:** exactly one effective role per membership in MVP; no simultaneous role combinations within one business membership |
 | CORE-06 | Custom roles | **OWNER APPROVED — OPTION A:** centrally managed system-defined roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions |
-| CORE-07 | Outlet scope default | No grants = all outlets; any grants = selected outlets only |
+| CORE-07 | Outlet scope default | **OWNER APPROVED — OPTION A:** no active OutletAccess restriction rows = all active outlets; one or more active rows = selected outlets only; new memberships start with all-outlet scope |
 | CORE-08 | Business timezone/currency | Explicit required defaults; optional Outlet timezone override |
 | CORE-09 | Deletion | Controlled closure/archive, no broad cascade |
 | CORE-10 | Owner invariants | At least one active owner; transfer/last-owner rules before implementation |
@@ -524,6 +522,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-04 | Option A — store role_id directly on BusinessMembership; one effective role per membership in MVP; no separate MembershipRole table; role-change history via audit design. | Approved by owner on 2026-12-15 |
 | CORE-05 | Exactly one effective role per membership in MVP; no simultaneous role combinations within the same business membership; different businesses may assign different roles. | Approved by owner on 2026-12-15 |
 | CORE-06 | Option A — centrally managed system roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions; detailed permission mapping is handled in the RBAC matrix checkpoint. | Approved by owner on 2026-12-15 |
+| CORE-07 | Option A — business-wide outlet scope by default; no active OutletAccess restriction rows means all active outlets, while one or more active rows restrict access to the listed outlets; new memberships start with all-outlet scope. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
