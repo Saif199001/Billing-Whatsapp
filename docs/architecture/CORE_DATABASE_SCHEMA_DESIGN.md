@@ -107,7 +107,6 @@ The map is conceptual. OutletAccess is tenant-linked and must carry business_id.
 | access_permission | Global | None | Stable permission catalogue |
 | access_role | Global in MVP | None | Centrally managed role definitions |
 | access_role_permission | Global | None | Role-to-permission mapping |
-| access_membership_role | Tenant-linked access | business_id | Role assigned to membership |
 | access_outlet_access | Tenant-linked access | business_id | Optional outlet scope |
 
 Names are logical proposals, not final Django db_table commitments.
