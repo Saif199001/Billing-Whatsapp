@@ -335,8 +335,6 @@ Transition contract:
 | RolePermission | Role | Role exists |
 | RolePermission | Permission | Permission exists |
 | BusinessMembership (`role_id`) | Role | Global Role catalogue entry exists; no same-business composite FK |
-| OutletAccess | BusinessMembership | Same business_id |
-| OutletAccess | Outlet | Same business_id |
 | OutletAccess (`business_id`, `membership_id`) | BusinessMembership (`business_id`, `id`) | Composite FK; recipient membership must belong to the same Business |
 | OutletAccess (`business_id`, `outlet_id`) | Outlet (`business_id`, `id`) | Composite FK; Outlet must belong to the same Business |
 | OutletAccess (`business_id`, `granted_by_membership_id`) | BusinessMembership (`business_id`, `id`) | Nullable composite FK; when actor is non-NULL, actor must belong to the same Business |
