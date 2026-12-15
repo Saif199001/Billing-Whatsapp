@@ -499,7 +499,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-03 | Membership cardinality | **OWNER APPROVED:** one membership row per (business_id, user_id); multiple businesses per user allowed; reactivation uses same membership record |
 | CORE-04 | Role storage | **OWNER APPROVED — OPTION A:** direct role_id on BusinessMembership; exactly one effective role per membership in MVP; no MembershipRole table; history via audit design |
 | CORE-05 | Effective roles | **OWNER APPROVED:** exactly one effective role per membership in MVP; no simultaneous role combinations within one business membership |
-| CORE-06 | Custom roles | Centrally managed system roles only initially |
+| CORE-06 | Custom roles | **OWNER APPROVED — OPTION A:** centrally managed system-defined roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions |
 | CORE-07 | Outlet scope default | No grants = all outlets; any grants = selected outlets only |
 | CORE-08 | Business timezone/currency | Explicit required defaults; optional Outlet timezone override |
 | CORE-09 | Deletion | Controlled closure/archive, no broad cascade |
@@ -523,6 +523,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-03 | One membership per (business_id, user_id); a user may belong to multiple businesses; reactivation reuses the existing membership row. | Approved by owner on 2026-12-15 |
 | CORE-04 | Option A — store role_id directly on BusinessMembership; one effective role per membership in MVP; no separate MembershipRole table; role-change history via audit design. | Approved by owner on 2026-12-15 |
 | CORE-05 | Exactly one effective role per membership in MVP; no simultaneous role combinations within the same business membership; different businesses may assign different roles. | Approved by owner on 2026-12-15 |
+| CORE-06 | Option A — centrally managed system roles only (Owner, Admin, Manager, Cashier, Viewer); business owners cannot create custom roles or modify predefined role permissions; detailed permission mapping is handled in the RBAC matrix checkpoint. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
