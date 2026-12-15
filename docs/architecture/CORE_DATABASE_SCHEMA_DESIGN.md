@@ -165,7 +165,7 @@ Rules:
 - active permits normal operation; suspended blocks tenant operations while retaining data; closed represents controlled closure.
 - Business closure is a controlled lifecycle transition, not a cascading deletion. A closed Business blocks normal operational activity while retaining its historical and financial records. Outlet closure/inactivation likewise preserves historical references. Any exceptional permanent purge must be a separate, explicitly authorized retention/compliance workflow; it is not part of ordinary closure.
 - Business timezone and currency are mandatory, explicit defaults set at Business creation; do not silently infer or substitute them after creation. For an India-based Business, the creation flow may suggest `Asia/Kolkata` and `INR`, but these are suggestions rather than hard-coded global defaults. Outlet may optionally override timezone; Outlet-level currency override is out of MVP scope.
-- business_code is not globally unique until issuing policy is defined.
+- business_code is optional and has no global uniqueness requirement in MVP. If a future issuing policy needs uniqueness within a defined scope, that policy must be separately reviewed; the Business UUID remains the authoritative identity.
 - Subscription/entitlement restrictions are separate from lifecycle status.
 
 ### 6.3 BusinessMembership — tenant membership
@@ -340,7 +340,7 @@ Django's exact composite-FK support must be verified in a technical spike. If th
 | Entity | Constraint | Proposed scope |
 |---|---|---|
 | User | Email/phone uniqueness | Deferred to authentication design |
-| Business | business_code | No uniqueness until issuing policy exists |
+| Business | business_code | Optional; no global uniqueness in MVP; any future scoped uniqueness requires a separately approved issuing policy |
 | BusinessMembership | (business_id, user_id) | Unique |
 | Outlet | (business_id, outlet_code) | Unique when code non-null |
 | Permission | code | Global unique |
@@ -514,7 +514,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | CORE-09 | Deletion | **OWNER APPROVED — OPTION A:** controlled Business closure and Outlet closure/inactivation; preserve historical/financial records; no blanket cascading deletion; exceptional purge is a separate retention/compliance workflow |
 | CORE-10 | Owner invariants | **OWNER APPROVED — OPTION A:** every active Business has at least one active Owner; last-owner revocation/suspension/downgrade blocked; transfer is atomic and assigns incoming Owner first |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
-| CORE-12 | Business code | Optional; no global uniqueness absent issuing policy |
+| CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
 ### Role storage trade-off
 
@@ -538,6 +538,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | CORE-09 | Option A — controlled Business closure and Outlet closure/inactivation; preserve historical and financial records; no blanket cascading deletion; any permanent purge requires a separate explicitly authorized retention/compliance workflow. | Approved by owner on 2026-12-15 |
 | CORE-10 | Option A — every active Business must retain at least one active Owner; block last-owner revocation/suspension/downgrade; ownership transfer assigns the incoming Owner first and changes the previous Owner in one atomic transaction. | Approved by owner on 2026-12-15 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
+| CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
