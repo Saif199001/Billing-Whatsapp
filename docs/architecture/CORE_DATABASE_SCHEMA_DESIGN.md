@@ -135,12 +135,14 @@ Names are logical proposals, not final Django db_table commitments.
 Rules:
 - User has no single business_id.
 - One person can be a member of multiple businesses.
-- Email/phone global uniqueness, normalization, case-folding and reuse policy are deferred to the authentication checkpoint.
+- Email and phone are globally unique when non-null, per owner-approved CORE-02. Email comparison is case-insensitive using a canonical normalized representation; phone is stored in E.164 format. Multiple users may have NULL for either optional identifier. Identifier normalization, uniqueness checks and updates must be enforced transactionally; verification status remains a separate authentication concern.
 - No plaintext passwords, OTPs, recovery tokens or provider secrets in profile fields.
 - Deactivation does not delete memberships or business data.
 - Business-specific preferences belong elsewhere only when justified.
 
 **CORE-01 — OWNER DECISION: OPTION D (APPROVED).** Keep both email and phone nullable at core-schema level. At least one of the two identifiers must be verified before the account is eligible for authenticated use. Both may be present, but neither is individually mandatory. Verification lifecycle and exact enforcement are defined in the authentication checkpoint. WhatsApp contact-number policy is not implicitly the same as verified login-phone policy.
+
+**CORE-02 — OWNER DECISION: GLOBAL UNIQUENESS (APPROVED).** Each non-null email and phone value must be globally unique across User accounts. Email is normalized/case-folded for case-insensitive comparison; phone is normalized and stored in E.164 format. NULL remains allowed for either optional field and does not conflict with another NULL. Verification state is separate from uniqueness; the authentication design must define safe claim/change/verification flows and prevent races when identifiers are assigned or updated.
 
 ### 6.2 Business — tenant root
 
@@ -496,7 +498,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | ID | Decision | Draft recommendation |
 |---|---|---|
 | CORE-01 | User email/phone nullability | **OWNER APPROVED — OPTION D:** both nullable in core schema; at least one verified email or phone required for authenticated use; verification enforcement in auth design |
-| CORE-02 | Email/phone uniqueness | Defer normalization and uniqueness to auth design |
+| CORE-02 | Email/phone uniqueness | **OWNER APPROVED:** globally unique when non-null; email case-insensitive/canonical; phone E.164; NULL allowed; verification lifecycle in auth design |
 | CORE-03 | Membership cardinality | One row per user/business |
 | CORE-04 | Role storage | Prefer direct role_id on BusinessMembership for MVP; separate table only if history/multi-role need is real |
 | CORE-05 | Effective roles | One per membership in MVP |
@@ -520,6 +522,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | Decision ID | Owner decision | Status |
 |---|---|---|
 | CORE-01 | Option D — email and phone both nullable at core-schema level; at least one must be verified before authenticated use. Both may be present. WhatsApp contact number is distinct from verified login phone. | Approved by owner on 2026-12-15 |
+| CORE-02 | Global uniqueness for each non-null email and phone; case-insensitive normalized email; E.164 phone; NULL allowed; verification is a separate concern. | Approved by owner on 2026-12-15 |
 
 ## 17. Suggested next design checkpoints
 
