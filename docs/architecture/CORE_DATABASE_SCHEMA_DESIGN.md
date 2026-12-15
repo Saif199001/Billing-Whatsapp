@@ -239,7 +239,6 @@ Rules:
 | country_code | char(2) | No | ISO 3166-1 alpha-2 |
 | created_at | timestamptz | Yes | UTC creation instant |
 | updated_at | timestamptz | Yes | UTC update instant |
-| deleted_at | timestamptz | No | Optional archive marker |
 
 Rules:
 - Outlet belongs to exactly one Business and cannot be reassigned through normal update.
