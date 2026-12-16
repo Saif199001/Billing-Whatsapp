@@ -2,8 +2,8 @@
 
 **Project:** Billing WhatsApp — Cafe Billing + Customer Growth Platform  
 **Document ID:** F0.1.3  
-**Status:** DRAFT — OWNER REVIEW REQUIRED — IMPLEMENTATION NOT AUTHORIZED  
-**Version:** 0.1 (review draft)  
+**Status:** DESIGN APPROVED — CLOSED — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 1.0 (owner-approved design)  
 **Prepared on:** 2026-12-14  
 **Depends on:** F0.1.1 and F0.1.2  
 **Product baselines:** docs/BLUEPRINT.md, docs/MARKET_TRUTH.md  
@@ -1020,6 +1020,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 
 | Decision ID | Owner decision | Status |
 |---|---|---|
+| F0.1.3-CLOSURE | Owner explicitly approved closing F0.1.3 as a completed design checkpoint after the final consolidated closure audit; 0 open Critical/High findings; the one Low documentation consistency issue was corrected and verified; 196 regression scenarios documented, not executed. | Approved by owner on 2026-12-16 |
 | CORE-01 | Option D — email and phone both nullable at core-schema level; at least one must be verified before authenticated use. Both may be present. WhatsApp contact number is distinct from verified login phone. | Approved by owner on 2026-12-15 |
 | CORE-02 | Option A — PostgreSQL global unique expression/partial index on `LOWER(email)` where non-NULL and unique partial index on `phone_e164` where non-NULL; canonical email and E.164 phone; NULL allowed; unverified/inactive identifiers remain reserved; pending changes cannot replace verified values before successful verification. | Approved by owner on 2026-12-16 |
 | CORE-03 | One membership per (business_id, user_id); a user may belong to multiple businesses; reactivation reuses the existing membership row. | Approved by owner on 2026-12-15 |
@@ -1083,12 +1084,13 @@ F0.1.3 can be design-approved only when:
 - FC-08 OutletAccess grant identity is closed at design level: identity, tenant, recipient, Outlet, original grantor and creation timestamp are immutable; only trusted one-time `revoked_at` transition is permitted; access changes require revoke plus a fresh UUID/row; A05/A11/FC-03 protections remain consistent; regression scenarios 189–196 are documented;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
 - final document is updated with owner approval and verified from GitHub.
+- overall F0.1.3 owner closure approval is recorded; all 196 regression scenarios remain documented design cases, not executed test results.
 
 No implementation is part of these criteria.
 
 ## 19. Change control and authorization gate
 
-Current status: **DRAFT — OWNER REVIEW REQUIRED — IMPLEMENTATION NOT AUTHORIZED**.
+Current status: **DESIGN APPROVED — CLOSED — IMPLEMENTATION NOT AUTHORIZED**.
 
 Review or approval closes only the F0.1.3 schema design checkpoint. It does not authorize:
 - Django model/manager code;
@@ -1100,3 +1102,12 @@ Review or approval closes only the F0.1.3 schema design checkpoint. It does not 
 - merge of this branch into main.
 
 Implementation requires separate explicit authorization after design closure. Unresolved items remain deferred rather than guessed during coding.
+
+### F0.1.3 closure record
+
+- **Owner closure approval:** Received on 2026-12-16.
+- **Final consolidated audit:** Passed with correction; no open Critical or High design findings.
+- **Low finding:** F0.1.3-AUD-01 (A03 owner-decision-log traceability) corrected and verified in the preceding audit update.
+- **Regression scenarios:** 1–196 are documented design scenarios only; execution has not been claimed or performed as part of this design closure.
+- **Implementation authorization:** NOT GRANTED. No Django models, SQL DDL, migrations, database changes, RLS activation, APIs, services, UI implementation, or merge into main are authorized by this closure.
+- **Project-wide rule:** Implementation may begin only after all project modules and their integration contracts have completed design, audit, documentation, and owner approval, followed by a separate explicit implementation authorization.
