@@ -122,24 +122,21 @@ Authentication establishes *who the caller is*. It does not establish which Busi
 
 No provider, package or new dependency is selected by this design candidate.
 
-### 4.3 Recommended MVP authentication posture
+### 4.3 Owner-approved MVP authentication posture
 
-**Recommendation:** verified email or verified phone may identify an account; password is the primary factor; email OTP is the initial step-up/recovery channel. Require OTP at registration verification and for high-risk events or a new/untrusted device, not on every routine login. Add optional TOTP/passkeys later after operational readiness; do not make WhatsApp OTP a login dependency in MVP.
+**Approved decision (2026-12-16):** verified email is the only MVP login identifier; password is required for every routine login; email OTP is required for signup verification, first/untrusted-device or elevated-risk login, password recovery, verified-email change and explicitly classified sensitive actions. Email OTP is risk-based and is not an unconditional second factor on every routine trusted-device login. Phone remains optional unverified contact data and is not a login, recovery or step-up channel. OAuth, passkeys, TOTP, SMS, WhatsApp OTP, backup codes and passwordless login are excluded from MVP.
 
 Rationale:
-- A password avoids dependence on message delivery for every routine POS login.
-- Email OTP provides a second proof for registration and sensitive/high-risk actions without equating a WhatsApp customer number to login identity.
-- Requiring OTP on every login can interrupt busy cafe operations and create provider-outage lockouts, especially on shared POS terminals.
-- Risk-based step-up must not become a hidden or untestable bypass; triggers and fallback are explicit below.
-- This is a proposed balance, not an approved owner decision.
-
-**Alternative:** password + email OTP on every login provides stronger routine step-up but increases friction, email dependency and support burden. Passwordless OTP is simpler for some users but makes account security and availability dependent on delivery-channel control. Passkey-first is deferred because recovery and device support need a separate maturity plan.
+- Password authentication avoids making every routine login dependent on email delivery.
+- Email OTP supplies a purpose-bound proof for registration, recovery, new/untrusted devices, elevated-risk events and sensitive account actions.
+- The risk-based policy must remain explicit and testable; a remembered-device marker is only a revocable convenience/risk signal, never identity proof.
+- Email delivery failure never permits fallback to phone, SMS or WhatsApp and never bypasses required verification.
 
 ---
 
-## 5. AUTH-01–AUTH-18 consolidated decision recommendations
+## 5. AUTH-01–AUTH-18 consolidated decision record
 
-| ID | Recommended MVP decision | Alternatives / trade-off | Owner status |
+| ID | Approved MVP decision | Alternatives / trade-off | Owner status |
 |---|---|---|---|
 | AUTH-01 Login identifiers | Verified email only in MVP; exactly one email submitted per login. Phone is not a login identifier in MVP. | SMS/phone login is deferred until end-to-end channel design is approved. | Owner-approved |
 | AUTH-02 Primary factor | Password is the primary factor for every routine login. | Passwordless and passkey-first are deferred. | Owner-approved |
@@ -148,19 +145,19 @@ Rationale:
 | AUTH-05 OTP delivery | Email only in MVP through provider-neutral delivery boundary; SMS is future design; WhatsApp excluded. | No silent fallback to an unverified or unsupported channel. | Owner-approved |
 | AUTH-06 OTP policy | 8-digit cryptographically random code; 5-minute validity; 5 verification attempts; 60-second resend cooldown; one active challenge per User + purpose + destination; keyed digest, single-use and purpose-bound. | Rolling send/verify quotas remain versioned controls; pre-production tuning is required. | Owner-approved design direction |
 | AUTH-07 Password policy | 12–128 Unicode code points; maximum UTF-8 encoded size 512 bytes; no silent trim/normalization/truncation; Argon2id. | Password limits owner-approved; hashing parameters benchmarked before deployment. | Owner-approved |
-| AUTH-08 Session model | Opaque random bearer credentials backed by server-side session records; store only token digests; short-lived access credential plus rotating refresh credential. | JWT reduces lookup dependency but complicates immediate revocation and stale authorization. | Approval required |
-| AUTH-09 Session lifetime | Proposed access 15 minutes; refresh idle 7 days and absolute 30 days; rotate on use; revoke family on replay; logout current and logout-all supported. | Longer refresh reduces re-login but increases stolen-token exposure. | Approval required |
-| AUTH-10 Account lifecycle | User core `is_active` remains authoritative enabled/disabled gate; separate account security state records may represent pending verification, recovery hold or security lock. No duplicate competing active flag. | Adding many permanent User states complicates F0.1.3 schema and downstream modules. | Approval required |
+| AUTH-08 Session model | Opaque random bearer credentials backed by server-side session records; store only token digests; short-lived access credential plus rotating refresh credential. | JWT reduces lookup dependency but complicates immediate revocation and stale authorization. | Owner-approved — 2026-12-16 |
+| AUTH-09 Session lifetime | Access 15 minutes; refresh idle 7 days and absolute 30 days; rotate on use; revoke family on replay; logout current and logout-all supported. | Longer refresh reduces re-login but increases stolen-token exposure. | Owner-approved — 2026-12-16 |
+| AUTH-10 Account lifecycle | User core `is_active` remains authoritative enabled/disabled gate; separate AccountLifecycle and SecurityHold records carry lifecycle/restriction state; no duplicate competing active flag. | Requires transactionally maintained lifecycle invariants. | Owner-approved — 2026-12-16 |
 | AUTH-11 Recovery | Verified-email challenge + password reset; no phone/SMS/WhatsApp fallback in MVP; all-channel loss requires separately approved high-assurance support recovery. | No knowledge-question or informal operator bypass. | Owner-approved |
 | AUTH-12 Identifier changes | Email change only in MVP: pending candidate, verify new email, notify old email, atomically claim, preserve old email on failure, revoke sessions/device markers. Phone remains optional unverified contact data; phone verification/change-auth flow deferred. | Immediate replacement risks lockout and identifier hijack. | Owner-approved design direction |
-| AUTH-13 MFA/passkeys/OAuth | MVP: password + email step-up; no OAuth, passkeys or TOTP in initial scope. Design extension points only. | OAuth adds account-linking and provider outage risks; passkeys require recovery support. | Approval required |
+| AUTH-13 MFA/passkeys/OAuth | MVP: password + risk-based email OTP; no OAuth, passkeys or TOTP in initial scope. Design extension points only. | OAuth adds account-linking and provider outage risks; passkeys require recovery support. | Owner-approved — 2026-12-16 |
 | AUTH-14 Abuse controls | Layered action-specific throttling, generic public responses, progressive delays and no permanent account lockout from unauthenticated attempts. | Exact deployment thresholds require threat/traffic validation before production. | Remediation design documented |
-| AUTH-15 Security notifications | Notify verified destination on new login/device, password reset/change, identifier change, session revocation and account-state change; never include secrets. | Too many notifications create fatigue; event severity policy needed. | Approval required |
-| AUTH-16 Audit/retention | Emit structured security events with actor/subject/outcome/correlation/time and minimized network/device metadata; retention schedule finalized in F0.1.7/legal review. | Retaining raw IP/device data indefinitely conflicts with minimization. | Approval required |
-| AUTH-17 Device/session visibility | Session inventory with coarse device label, created/last-seen, approximate IP metadata and revocation; do not treat browser/device fingerprint as identity proof. Offline POS device credentials are separate. | Detailed fingerprinting is invasive and spoofable. | Approval required |
+| AUTH-15 Security notifications | Mandatory security email to the current verified email for defined critical events; old and new verified emails notified after successful email change; asynchronous delivery; never include secrets. | Provider failure does not reverse committed security state. | Owner-approved — 2026-12-16 |
+| AUTH-16 Audit/retention | F0.1.4 defines event semantics, minimum envelope and append-oriented catalogue; F0.1.7 owns durable audit/outbox implementation; numeric retention periods require legal/compliance approval. | Avoids duplicate infrastructure and invented legal retention durations. | Owner-approved — 2026-12-16 |
+| AUTH-17 Device/session visibility | User-owned session/device inventory, remote revocation, coarse metadata and approximate location only when reliable; no invasive fingerprinting. | Improves user control while minimizing privacy footprint. | Owner-approved — 2026-12-16 |
 | AUTH-18 Closure/deletion | Separate deactivation, closure request, closure and legally permitted erasure/pseudonymization; preserve memberships and business/financial history; last-active-Owner protections apply. | No routine hard delete or blanket cascade. | Owner-approved |
 
-The owner may approve, amend or defer each recommendation. No row becomes locked solely because it appears in this table.
+All seven remaining decision areas AUTH-08/09/10/13/15/16/17 were explicitly approved by the owner without amendment on 2026-12-16. The statuses in this table record that approval; implementation remains prohibited by the project-wide gate.
 
 ---
 
@@ -1038,7 +1035,7 @@ MVP is email-only for authentication and account recovery:
 - Signup requires email verification.
 - Login uses verified email + password.
 - Email OTP is used for signup verification, first/untrusted-device or elevated-risk step-up, password recovery, and email-change verification.
-- Phone is optional contact/secondary identity data. It may be independently verified, but is not a login, recovery or step-up channel in MVP.
+- Phone is optional unverified contact data in the F0.1.4 MVP. No phone-verification challenge is provided, and phone cannot be used for login, recovery or step-up. A future phone-verification channel requires a separate approved design.
 - SMS, voice and WhatsApp OTP are excluded from MVP authentication.
 
 A User with only a verified phone and no verified email remains consistent with the F0.1.3 core invariant that at least one identifier is verified, but is not eligible for F0.1.4 MVP login. The User must add and verify an email before using MVP authentication. This does not make the core email field non-nullable and does not alter F0.1.3 schema.
@@ -1164,7 +1161,7 @@ A server-authoritative assurance context is bound to User and session and record
 | Password change | Current-password reauthentication + email OTP |
 | Password reset | Verified-email recovery challenge; revoke all sessions |
 | Email change | Recent password reauthentication + OTP to candidate email; notify old email |
-| Phone change | Recent password reauthentication + candidate-phone verification; email remains login identifier |
+| Phone contact update | Optional unverified contact-data update under the F0.2 profile contract; no phone verification or authentication effect in F0.1.4 MVP |
 | Logout current session | Valid session |
 | Logout all sessions | Recent password reauthentication |
 | Revoke another session | Recent password reauthentication |
@@ -1212,7 +1209,7 @@ MVP login identifier is verified email. Phone is optional and is not a login/rec
 3. Candidate must pass global uniqueness; concurrent claims have one winner.
 4. Conflict/failure leaves existing email unchanged and verified.
 5. Removing the only verified email is prohibited. A replacement email must be verified before old email removal/replacement.
-6. Phone may be added/changed/removed as optional contact data under its own verification policy, but cannot replace verified email login requirement.
+6. Phone may be added/changed/removed as optional contact data; it remains unverified in the F0.1.4 MVP and has no login, recovery or step-up effect. Any future phone-verification flow requires a separate approved design.
 7. Email-to-phone replacement as sole login identifier is prohibited.
 8. Initiation requires recent password reauthentication; completion requires purpose-bound OTP to candidate email.
 9. Notify old verified email and new email where delivery is available.
@@ -1292,28 +1289,26 @@ Until a deferred capability is designed and authorized, it remains unavailable; 
 **Implementation-readiness checklist:** identifier rules, lifecycle transitions, API semantics, session/assurance rules, abuse controls, concurrency/failure behavior, audit/notification events, retention boundaries, cross-module contracts and named regression assertions are specified above. Implementation remains prohibited by the project-wide gate. No test execution is claimed.
 
 
-### 27.15 outstanding owner decisions before F0.1.4 closure
+### 27.15 historical owner decision register — superseded 2026-12-16
 
-The owner-approved remediation decisions above resolve the selected channel, password-bound and closure/retention directions. They do not silently approve every original AUTH-01–AUTH-18 recommendation. The following decision areas remain explicitly open for owner review before F0.1.4 can be declared fully design-closed:
+This section preserves the pre-approval decision snapshot for audit history. Its earlier “owner approval pending” statuses were superseded when the owner approved all seven remaining recommendations without amendment on 2026-12-16. The authoritative current decision status is recorded in §5 and §27.24.
 
-| Decision | Current proposed direction in this document | Status |
+| Decision | Current disposition | Approval date |
 |---|---|---|
-| AUTH-08 Session model | Opaque random access/refresh credentials backed by authoritative server-side session records; store only protected digests; rotating refresh | Owner approval pending |
-| AUTH-09 Session lifetime | 15-minute access; 7-day refresh idle; 30-day refresh absolute; rotate on use; revoke token family on replay | Owner approval pending; production validation also required |
-| AUTH-10 Account lifecycle authority | User.is_active remains enabled/disabled authority; separate lifecycle and security-hold records; no competing enabled boolean | Owner approval pending; consistent with inherited F0.1.3 fields |
-| AUTH-13 MFA/passkeys/OAuth | No OAuth, passkeys or TOTP in MVP; retain extension points; email/password plus risk-based email OTP | Owner approval pending |
-| AUTH-15 Security notifications | Email notifications for new login/device, password reset/change, identifier change, session revocation and account-state changes; no secrets in messages | Owner approval pending |
-| AUTH-16 Audit and retention | Structured, minimized security event contract in F0.1.4; durable storage/outbox mechanics in F0.1.7; retention schedule subject to legal/compliance review | Owner approval pending for F0.1.4 event semantics; detailed retention deferred |
-| AUTH-17 Device/session visibility | User-visible session inventory with coarse device label, created/last-seen, approximate IP metadata and revocation; no invasive fingerprinting | Owner approval pending |
+| AUTH-08 Session model | Opaque random server-side sessions, keyed credential digests, purpose separation and atomic refresh rotation/replay handling approved | 2026-12-16 |
+| AUTH-09 Session lifetime | 15-minute access; 7-day refresh idle; 30-day absolute lifetime; rotation and revocation matrix approved | 2026-12-16 |
+| AUTH-10 Account lifecycle | User.is_active authority plus separate AccountLifecycle and SecurityHold records approved | 2026-12-16 |
+| AUTH-13 MFA/passkeys/OAuth | Email/password plus risk-based email OTP MVP; OAuth, passkeys, TOTP and other channels deferred | 2026-12-16 |
+| AUTH-15 Security notifications | Mandatory critical security email notifications and asynchronous delivery contract approved | 2026-12-16 |
+| AUTH-16 Audit and retention | Event envelope/catalogue and append-oriented semantics approved; F0.1.7 owns durable mechanics; numeric retention requires legal/compliance approval | 2026-12-16 |
+| AUTH-17 Device/session visibility | User-owned session inventory, remote revocation, coarse metadata and no invasive fingerprinting approved | 2026-12-16 |
 
-These are not additional F14-A01–A12 findings and must not be reported as if the remediation package failed. They are remaining owner decisions required to complete the full AUTH-01–AUTH-18 design scope. The proposed defaults are not locked merely by appearing in this table.
-
-**Next owner gate:** Present the seven decisions together with concise trade-offs and request explicit approve/amend/defer decisions. Then update the complete design and repeat the consolidated audit. Until those decisions and the audit are complete, F0.1.4 remains open and F0.1.5 must not start.
+The seven approvals authorize design policy and contracts only. They do not close F0.1.4 and do not authorize implementation.
 
 
-### 27.16 AUTH-08 — session credential and server-side session contract (PROPOSED; OWNER APPROVAL PENDING)
+### 27.16 AUTH-08 — session credential and server-side session contract (OWNER-APPROVED — 2026-12-16)
 
-**Recommended decision:** Use opaque, cryptographically random bearer credentials backed by authoritative server-side session records. Do not use self-contained JWTs as the session authority in the MVP.
+**Owner-approved decision:** Use opaque, cryptographically random bearer credentials backed by authoritative server-side session records. Do not use self-contained JWTs as the session authority in the MVP.
 
 **Rationale and trade-off:** Server-side opaque sessions make logout, logout-all, account holds, password resets, refresh replay response and immediate revocation enforceable without waiting for token expiry. They require a database/cache lookup on authenticated requests and careful availability/scaling design. A self-contained JWT is cheaper to validate but creates a revocation/freshness problem and duplicates tenant authorization claims. The project has already selected authoritative membership and session freshness, so opaque sessions are the more coherent MVP choice.
 
@@ -1360,10 +1355,10 @@ session_id, user_id, credential family/version, access_digest/key_version/access
 - POST /auth/sessions/{session_id}/step-up begins or completes the separate assurance challenge according to the challenge API contract.
 - No endpoint accepts a caller-supplied user_id to choose whose sessions are created, listed or revoked.
 
-### 27.17 AUTH-09 — session lifetime, refresh and revocation policy (PROPOSED; OWNER APPROVAL PENDING)
+### 27.17 AUTH-09 — session lifetime, refresh and revocation policy (OWNER-APPROVED — 2026-12-16)
 
-**Recommended MVP defaults**
-| Control | Proposed value | Semantics |
+**Owner-approved MVP defaults**
+| Control | Approved value | Semantics |
 |---|---:|---|
 | Access credential lifetime | 15 minutes | Fixed expiry from issuance; never extended in place |
 | Refresh idle lifetime | 7 days | Refreshed only by a successful rotation |
@@ -1396,11 +1391,11 @@ session_id, user_id, credential family/version, access_digest/key_version/access
 
 Revocation is effective immediately after the authoritative transaction commits. The next authorization decision must reject the revoked session. A cache or replica that cannot meet this guarantee must not be used as the authority for sensitive operations.
 
-**Owner trade-off:** Shorter lifetimes reduce exposure but increase sign-in friction and provider/database traffic. The proposed 15-minute / 7-day idle / 30-day absolute profile balances ordinary POS/business use with bounded credential exposure. Production values still require load, threat and usability validation; validation cannot silently change the approved policy.
+**Owner-approved trade-off:** Shorter lifetimes reduce exposure but increase sign-in friction and provider/database traffic. The approved 15-minute / 7-day idle / 30-day absolute profile balances ordinary POS/business use with bounded credential exposure. Production validation is required; validation cannot silently change the approved policy.
 
-### 27.18 AUTH-10 — authoritative account lifecycle and security-hold contract (PROPOSED; OWNER APPROVAL PENDING)
+### 27.18 AUTH-10 — authoritative account lifecycle and security-hold contract (OWNER-APPROVED — 2026-12-16)
 
-**Recommended authority model**
+**Owner-approved authority model**
 - F0.1.3 User.is_active remains the sole core enabled/disabled boolean. No second boolean such as is_suspended, is_closed or is_blocked may compete with it.
 - A User-bound AccountLifecycle record carries lifecycle state and transition history; its state must be transactionally consistent with User.is_active.
 - A separate User-bound SecurityHold record carries investigation/recovery restrictions. A hold is an additional deny condition, not a substitute User status and not an alternate way to activate/deactivate the account.
@@ -1446,7 +1441,7 @@ A SecurityHold may coexist with any lifecycle state. An active hold blocks login
 - Legal hold blocks destructive erasure steps until released by authorized authority.
 - Retention periods and legal bases are not invented in F0.1.4; they remain a documented legal/compliance gate and F0.1.7 retention implementation dependency.
 
-### 27.19 AUTH-13 — MFA, passkeys and OAuth scope (PROPOSED; OWNER APPROVAL PENDING)
+### 27.19 AUTH-13 — MFA, passkeys and OAuth scope (OWNER-APPROVED — 2026-12-16)
 
 **MVP inclusion**
 - Password + verified email is the primary login flow.
@@ -1462,9 +1457,9 @@ A SecurityHold may coexist with any lifecycle state. An active hold blocks login
 - Adding a factor does not change F0.1.3 global identifier uniqueness or create tenant authorization.
 - Any future factor/channel is a new design change with its own threat model, API contracts, recovery, abuse limits, audit events and regression cases. It is not enabled merely because an extension interface exists.
 
-**Trade-off:** Deferring OAuth/passkeys/TOTP reduces MVP implementation and recovery complexity, but offers fewer login choices and no independent authenticator-app factor. Email-first remains the explicit MVP boundary.
+**Approved trade-off:** Deferring OAuth/passkeys/TOTP reduces MVP implementation and recovery complexity, but offers fewer login choices and no independent authenticator-app factor. Email-first remains the explicit MVP boundary.
 
-### 27.20 AUTH-15 — security notification contract (PROPOSED; OWNER APPROVAL PENDING)
+### 27.20 AUTH-15 — security notification contract (OWNER-APPROVED — 2026-12-16)
 
 **Channel and destination**
 - Email is the only authentication/security-notification channel in MVP, sent only to the User's current verified email.
@@ -1492,7 +1487,7 @@ A SecurityHold may coexist with any lifecycle state. An active hold blocks login
 - Notification preferences cannot disable mandatory critical security notices in MVP. Preference management and legally required communication controls are a separate reviewed design.
 - Provider failure, bounce or delay is recorded and retried by F0.1.7 delivery policy; it does not reverse the security event. Repeated permanent failure creates an operational alert without exposing secrets.
 
-### 27.21 AUTH-16 — security event, audit and retention contract (PROPOSED; OWNER APPROVAL PENDING)
+### 27.21 AUTH-16 — security event, audit and retention contract (OWNER-APPROVED — 2026-12-16)
 
 **Event design boundary**
 - F0.1.4 defines event semantics and minimum fields. F0.1.7 defines durable audit storage, outbox/inbox, idempotency, delivery retries and transactional persistence. F0.1.4 must not invent a second competing audit/outbox implementation.
@@ -1527,7 +1522,7 @@ Passwords, password hashes in event payloads, OTP values/digests, raw access/ref
 - Backup deletion is not represented as immediate merely because a primary record was erased. Backup lifecycle and restore-time suppression/revocation rules must be specified before production.
 - Access/export/erasure requests involving audit records are handled through the approved retention/legal workflow, not direct User deletion.
 
-### 27.22 AUTH-17 — user-visible session and device management (PROPOSED; OWNER APPROVAL PENDING)
+### 27.22 AUTH-17 — user-visible session and device management (OWNER-APPROVED — 2026-12-16)
 
 **Session inventory**
 - Authenticated User may list only their own active and recently revoked sessions. Query parameters cannot select another User.
