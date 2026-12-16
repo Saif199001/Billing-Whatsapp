@@ -2,12 +2,12 @@
 
 **Project:** Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.4  
-**Status:** CONSOLIDATED REMEDIATION DOCUMENTED — FRESH CONSOLIDATED AUDIT PENDING — FINAL OWNER CLOSURE PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Status:** SEVEN REMAINING DESIGN DECISIONS OWNER-APPROVED — FRESH CONSOLIDATED AUDIT PENDING — FINAL OWNER CLOSURE PENDING — IMPLEMENTATION NOT AUTHORIZED  
 **Version:** 0.4  
 **Design branch:** `design/f0-1-4-auth-account-lifecycle`  
 **Baseline commit:** `f1143fe83d585841f4871a8b467e501653b9948c`  
 **Scope approval:** Owner approved proposed scope and AUTH-01–AUTH-18 decision areas on 2026-12-16.  
-**Decision approval:** Owner approved the consolidated remediation direction on 2026-12-16: Email-first MVP; password limits 12–128 Unicode code points and 512 UTF-8 bytes maximum; recommended closure/retention lifecycle. This approval authorizes design remediation only, not final checkpoint closure or implementation.  
+**Decision approval:** Owner approved the consolidated remediation direction on 2026-12-16: Email-first MVP; password limits 12–128 Unicode code points and 512 UTF-8 bytes maximum; recommended closure/retention lifecycle. On 2026-12-16, the owner also approved all seven remaining design recommendations: AUTH-08, AUTH-09, AUTH-10, AUTH-13, AUTH-15, AUTH-16 and AUTH-17, without amendment. These approvals authorize design decisions only, not final checkpoint closure or implementation.  
 **Last updated:** 2026-12-16
 
 ---
@@ -1596,16 +1596,16 @@ The following scenarios extend AUTH-R01–R30. They are design acceptance cases,
 
 | Decision | Recommended owner decision | Reason / trade-off | Status |
 |---|---|---|---|
-| AUTH-08 | Approve opaque random access/refresh credentials with server-side authoritative sessions, keyed digests, atomic refresh rotation and family revocation on confirmed replay | Strong revocation and clear session authority; adds per-request state lookup and DB availability dependency | Proposed — approval pending |
-| AUTH-09 | Approve 15-minute access, 7-day refresh idle, 30-day absolute lifetime; rotate on every successful refresh; immediate post-commit revocation matrix | Bounded credential exposure and predictable expiry; more frequent reauthentication and operational load | Proposed — approval pending |
-| AUTH-10 | Approve User.is_active as sole core enabled boolean plus separate AccountLifecycle and SecurityHold records with explicit transitions and fail-closed checks | Avoids competing flags and preserves F0.1.3; requires transactionally maintained lifecycle invariants | Proposed — approval pending |
-| AUTH-13 | Approve email/password + risk-based email OTP only for MVP; defer OAuth, passkeys, TOTP, SMS, WhatsApp and passwordless login | Keeps MVP recoverable and aligned with approved email-only channel; fewer sign-in options | Proposed — approval pending |
-| AUTH-15 | Approve mandatory security email notifications to verified email for listed critical events; async delivery; no secrets; provider failure never reverses security action | User awareness without coupling security transaction to provider uptime | Proposed — approval pending |
-| AUTH-16 | Approve event envelope/catalogue and append-oriented semantics in F0.1.4; F0.1.7 owns durable audit/outbox implementation; legal/compliance approves numeric retention periods | Avoids duplicate infrastructure and invented legal retention durations | Proposed — approval pending |
-| AUTH-17 | Approve user-owned session/device inventory, remote revocation, coarse metadata, approximate location only when reliable, no invasive fingerprinting | Improves user control while minimizing privacy footprint | Proposed — approval pending |
+| AUTH-08 | Approve opaque random access/refresh credentials with server-side authoritative sessions, keyed digests, atomic refresh rotation and family revocation on confirmed replay | Strong revocation and clear session authority; adds per-request state lookup and DB availability dependency | Owner-approved — 2026-12-16 |
+| AUTH-09 | Approve 15-minute access, 7-day refresh idle, 30-day absolute lifetime; rotate on every successful refresh; immediate post-commit revocation matrix | Bounded credential exposure and predictable expiry; more frequent reauthentication and operational load | Owner-approved — 2026-12-16 |
+| AUTH-10 | Approve User.is_active as sole core enabled boolean plus separate AccountLifecycle and SecurityHold records with explicit transitions and fail-closed checks | Avoids competing flags and preserves F0.1.3; requires transactionally maintained lifecycle invariants | Owner-approved — 2026-12-16 |
+| AUTH-13 | Approve email/password + risk-based email OTP only for MVP; defer OAuth, passkeys, TOTP, SMS, WhatsApp and passwordless login | Keeps MVP recoverable and aligned with approved email-only channel; fewer sign-in options | Owner-approved — 2026-12-16 |
+| AUTH-15 | Approve mandatory security email notifications to verified email for listed critical events; async delivery; no secrets; provider failure never reverses security action | User awareness without coupling security transaction to provider uptime | Owner-approved — 2026-12-16 |
+| AUTH-16 | Approve event envelope/catalogue and append-oriented semantics in F0.1.4; F0.1.7 owns durable audit/outbox implementation; legal/compliance approves numeric retention periods | Avoids duplicate infrastructure and invented legal retention durations | Owner-approved — 2026-12-16 |
+| AUTH-17 | Approve user-owned session/device inventory, remote revocation, coarse metadata, approximate location only when reliable, no invasive fingerprinting | Improves user control while minimizing privacy footprint | Owner-approved — 2026-12-16 |
 
-**Owner decision rule:** The owner may approve all seven recommendations together, amend individual rows, or defer a row with a named dependency and explicit consequence. Silence or approval of F0.1.4 scope is not approval of these proposed policy values.
+**Owner decision record (2026-12-16):** The owner explicitly approved all seven recommendations AUTH-08, AUTH-09, AUTH-10, AUTH-13, AUTH-15, AUTH-16 and AUTH-17 together, without amendment. The approved values and boundaries are recorded in §§27.16–27.22. Approval is limited to design policy and contracts; it does not authorize implementation.
 
-**F0.1.4 status after this design preparation:** Remaining design sections are now documented as proposed contracts. They are not owner-approved yet. The next gate is explicit owner review of AUTH-08/09/10/13/15/16/17, then reconcile any amendments, perform a fresh consolidated audit of the complete F0.1.4 document against F0.1.1–F0.1.3 and project truth, and obtain explicit F0.1.4 closure. F0.1.5 must not begin before that gate.
+**F0.1.4 status after owner decision (2026-12-16):** The remaining design contracts in §§27.16–27.22 and all seven decisions AUTH-08/09/10/13/15/16/17 are owner-approved without amendment. No further decision reconciliation is required for these seven items. The next gate is a fresh consolidated audit of the complete F0.1.4 document against F0.1.1–F0.1.3, Blueprint and Market Truth, followed by explicit owner closure approval. F0.1.5 must not begin before that gate.
 
 **Implementation remains unauthorized:** No code, SQL/DDL, migrations, API implementation, provider setup, UI, test execution, deployment, merge or branch promotion is authorized by this design preparation.
