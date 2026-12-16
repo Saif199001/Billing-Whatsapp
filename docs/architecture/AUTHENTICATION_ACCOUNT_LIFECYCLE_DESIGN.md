@@ -2,12 +2,12 @@
 
 **Project:** Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.4  
-**Status:** CONSOLIDATED DESIGN AUDIT COMPLETE — REMEDIATION PENDING — IMPLEMENTATION NOT AUTHORIZED  
-**Version:** 0.3  
+**Status:** CONSOLIDATED REMEDIATION DOCUMENTED — FRESH CONSOLIDATED AUDIT PENDING — FINAL OWNER CLOSURE PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 0.4  
 **Design branch:** `design/f0-1-4-auth-account-lifecycle`  
 **Baseline commit:** `f1143fe83d585841f4871a8b467e501653b9948c`  
 **Scope approval:** Owner approved proposed scope and AUTH-01–AUTH-18 decision areas on 2026-12-16.  
-**Decision approval:** The recommendations in this version are proposals until the owner explicitly approves them.  
+**Decision approval:** Owner approved the consolidated remediation direction on 2026-12-16: Email-first MVP; password limits 12–128 Unicode code points and 512 UTF-8 bytes maximum; recommended closure/retention lifecycle. This approval authorizes design remediation only, not final checkpoint closure or implementation.  
 **Last updated:** 2026-12-16
 
 ---
@@ -1000,3 +1000,280 @@ The chosen policy must preserve F0.1.3's nullable email/phone core schema and th
 
 **Next action:** Prepare one consolidated remediation package for F14-A01–A12, resolve the login/verification/channel and closure/security-hold decisions, update the design and regression traceability, then repeat the consolidated audit. Do not split this into implementation tasks.
 
+
+---
+
+## 27. Owner-approved consolidated remediation contract — F14-A01–F14-A12
+
+**Approval record:** On 2026-12-16, the owner approved: Email-first authentication MVP; password limits of 12–128 Unicode code points and 512 UTF-8 bytes maximum; and the recommended distinct account closure/retention lifecycle. No additional amendments were supplied.
+
+**Approval boundary:** This authorizes design remediation only. It is not final F0.1.4 closure approval, implementation authorization, provider setup, schema/DDL approval or project-wide implementation authorization.
+
+**Authority rule:** This section is the authoritative F0.1.4 resolution for all twelve audit findings. If any earlier draft section conflicts with this section, this section prevails and the earlier wording is superseded. The fresh consolidated audit must identify and correct any contradictory operative wording in the earlier sections before final closure.
+
+### 27.1 F14-A01 — exact submitted identifier verification (HIGH)
+
+MVP login accepts exactly one email and a password. The server canonicalizes the submitted email using F0.1.3 rules and resolves the global User by that exact canonical value. Login requires that this exact email is claimed by the User, individually verified, and not pending replacement; the User must be active, not under an active security hold or closure restriction, and the password must verify. Any required risk-based email OTP step-up must complete before a full application session is issued.
+
+A different verified identifier on the same User never authorizes login using an unverified submitted identifier. Phone is not accepted as a login identifier in MVP. Pending identifiers never count as authentication or recovery proof. Recovery and destination-based step-up must target the exact verified email. Wrong-purpose, wrong-destination, expired, consumed or replayed challenges are rejected. Public responses remain generic and do not disclose account existence or verification state.
+
+**Acceptance assertions:** verified email + correct password can proceed; unverified submitted email is rejected even if another identifier is verified; phone login is rejected; pending email cannot authenticate; wrong-purpose/destination challenge is rejected.
+
+### 27.2 F14-A02 — login, OTP and recovery channel consistency (HIGH)
+
+MVP is email-only for authentication and account recovery:
+- Signup requires email verification.
+- Login uses verified email + password.
+- Email OTP is used for signup verification, first/untrusted-device or elevated-risk step-up, password recovery, and email-change verification.
+- Phone is optional contact/secondary identity data. It may be independently verified, but is not a login, recovery or step-up channel in MVP.
+- SMS, voice and WhatsApp OTP are excluded from MVP authentication.
+
+A User with only a verified phone and no verified email remains consistent with the F0.1.3 core invariant that at least one identifier is verified, but is not eligible for F0.1.4 MVP login. The User must add and verify an email before using MVP authentication. This does not make the core email field non-nullable and does not alter F0.1.3 schema.
+
+No fallback to phone, SMS or WhatsApp is permitted when email delivery is unavailable. Provider outage produces a safe retryable failure; it never bypasses verification. SMS requires a separately approved end-to-end design covering verification, login, recovery, step-up, takeover risk, abuse, delivery failure, support recovery and regression coverage.
+
+**Acceptance assertions:** phone-only verified User cannot login/recover through phone; verified-email User can complete email flows; email provider outage never bypasses OTP; WhatsApp contact is never treated as login proof.
+
+### 27.3 F14-A03 — account closure, erasure and identifier retention (HIGH)
+
+The lifecycle is represented by an authoritative account-lifecycle record/contract associated with the global User. It must not introduce a second independently mutable account-enabled boolean. F0.1.3 User.is_active remains the authoritative enabled/disabled gate.
+
+Distinct lifecycle states:
+- ACTIVE: account enabled, subject to verified-email MVP eligibility and security restrictions.
+- DEACTIVATED: authorized temporary deactivation; User.is_active=false.
+- CLOSURE_REQUESTED: closure request recorded; ownership, legal, retention and security checks pending.
+- CLOSED: closure workflow completed; authentication disabled and retained records protected.
+- ERASURE_PENDING: approved erasure/pseudonymization work pending legal/retention and backup handling.
+- ERASURE_COMPLETED: approved data disposition completed except records retained under documented legal/financial/security basis.
+
+Security hold is an independent restriction, not an account-lifecycle state.
+
+Transition rules:
+1. Self-deactivation requires authenticated session, recent reauthentication and email OTP step-up.
+2. Closure request requires recent reauthentication and an auditable acknowledgement.
+3. Closure cannot complete while the User is the last active Owner of any active Business. Ownership must first be transferred under F0.1.3/F0.1.6.
+4. Closure does not delete memberships, Businesses, Outlets, bills, payments, audit events or financial history.
+5. Closure completion disables authentication, revokes sessions, invalidates challenges and pending identifier changes, and records the disposition decision.
+6. Erasure is a separate legally reviewed process. F0.1.4 does not invent statutory retention periods; legal/compliance review must supply applicable schedules before production.
+7. Where erasure is permitted, personal data is deleted or pseudonymized according to an approved data-category matrix. Financial, tax, transaction, audit and ownership records are preserved where legally/operationally required, with identity references minimized or pseudonymized where lawful.
+8. Backups follow documented expiry and deletion propagation; erasure is not represented as immediate physical removal from immutable backups unless supported.
+9. Email/phone identifiers are not automatically released on deactivation or closure. Release requires documented retention basis, uniqueness-safe process, anti-reassignment analysis and explicit policy approval. Until then identifiers remain reserved.
+10. No hard-delete endpoint or blanket cascade-delete behavior is part of MVP.
+
+| Data category | Deactivation/closure | Erasure handling |
+|---|---|---|
+| Credentials | Disable authentication | Delete credential material when approved |
+| Sessions/challenges | Revoke/invalidate immediately | Remove under security retention |
+| Pending identifier changes | Cancel/invalidate | Remove under retention |
+| Email/phone identifiers | Retain/reserve; no automatic release | Release only under approved legal/security policy |
+| Membership/ownership history | Preserve; access blocked by account state | Preserve or pseudonymize only where lawful |
+| Business/Outlet records | Preserve | No cascade deletion; domain-specific retention |
+| Bills/payments/tax records | Preserve | Retain as required; minimize identity data where lawful |
+| Security/audit events | Preserve with restricted access | Retain to approved schedule; minimize/pseudonymize where permitted |
+| Profile data | Disable except approved closure handling | Delete/pseudonymize under approved basis |
+| Backups | Normal backup lifecycle | Documented expiry/deletion propagation |
+
+**Acceptance assertions:** last active Owner cannot complete a transition that violates ownership invariant; closure preserves financial history; identifiers are not automatically released; sessions/challenges are invalidated; erasure cannot bypass legal hold/retention.
+
+### 27.4 F14-A04 — security-hold lifecycle (HIGH)
+
+Security hold is a separate authoritative restriction record/contract, independent from User.is_active and account-lifecycle state. It is not a competing enabled flag.
+
+Minimum logical attributes: hold ID, User reference, status (ACTIVE, REVIEW_REQUIRED, RELEASED), reason category/severity, initiating actor/system, created/effective timestamps, review_due_at and optional expiry/review target, release actor/time/reason, and linked security-event/correlation reference.
+
+Rules:
+1. Only an authorized platform security workflow may impose or release a hold. Detailed actor roles/operator workflow belong to F0.1.8.
+2. Hold activation is atomic with denial of new authentication, revocation of active sessions and invalidation of outstanding challenges.
+3. Hold does not delete or rewrite User, membership, Business, Outlet or financial records.
+4. A review deadline or nominal expiry never auto-releases a hold. It remains effective until an authorized release commits.
+5. Release requires recorded decision, reason, actor, timestamp and required identity/credential checks.
+6. Public responses remain generic; notifications do not expose investigation details.
+7. Appeal/recovery requests route through controlled support; support cannot bypass hold by directly changing identifiers or passwords.
+8. Every transition emits an auditable security event; unauthorized attempts are denied and recorded.
+
+**Acceptance assertions:** active hold blocks login/session creation and tenant operations; hold invalidates sessions/challenges; elapsed review time does not auto-release; unauthorized release is denied; release does not reactivate a deactivated/closed account.
+
+### 27.5 F14-A05 — reactivation contract (MEDIUM)
+
+Self-reactivation is permitted only for a temporarily deactivated account that is not closed, not under an active security hold, and not subject to legal/closure restriction.
+
+Flow: public request returns generic acknowledgement; User proves control of existing verified email using purpose-bound single-use challenge; User completes password reauthentication or controlled password reset; system checks lifecycle state, hold, closure/legal restrictions, identifier status and last-active-Owner invariant; authorized transition sets User.is_active=true and lifecycle state ACTIVE atomically; old sessions are not restored; new session follows normal login/step-up; audit event and email notification are emitted.
+
+Closed accounts are not self-reactivatable. Operator reactivation belongs to F0.1.8 and cannot bypass hold or ownership invariants. Public responses do not disclose reactivation eligibility.
+
+### 27.6 F14-A06 — password Unicode and resource bounds (MEDIUM)
+
+Owner-approved limits:
+- Minimum 12 Unicode code points.
+- Maximum 128 Unicode code points.
+- Maximum UTF-8 encoded size 512 bytes.
+- Spaces and passphrases allowed.
+- No silent trimming, case conversion, Unicode normalization or truncation.
+- Reject malformed Unicode and invalid surrogate sequences.
+- Enforce bounded request size before expensive hashing.
+- Apply the same validation/encoding contract at registration, login input handling, password change and reset.
+- Encode validated password as UTF-8 bytes for the vetted Argon2id implementation.
+- Never log or return raw passwords or encoded password hashes.
+
+A 128-code-point password whose UTF-8 representation exceeds 512 bytes is rejected. Request-body size has an independent bound to prevent resource exhaustion.
+
+### 27.7 F14-A07 — abuse-control matrix (MEDIUM)
+
+Controls are action-specific and applied before expensive credential operations. Exact thresholds are versioned policy configuration and must be tuned from threat/traffic evidence before launch. Permanent account lockout is prohibited solely due to unauthenticated attempts.
+
+| Flow | Required dimensions | Required behavior |
+|---|---|---|
+| Login | Canonical account key, IP/network, device/risk signal | Progressive delay/throttle; generic failure |
+| Password failures | Account key + network | Progressive delay; detect distributed patterns |
+| Signup/OTP send | Destination, account/flow, IP/network | Resend cooldown; rolling quotas |
+| OTP verify | Challenge, destination/account, IP/network | Maximum five attempts per challenge; exhaust/expire challenge |
+| Forgot password | Account/destination, IP/network | Generic response; verified email only |
+| Identifier change | User/session, candidate destination, IP/network | Recent reauthentication; candidate quotas |
+| Refresh | Session/token family, User, network/risk | Rotation; replay detection; family revocation |
+| Reactivation | Account/destination, IP/network | Generic response; verified-email proof |
+| Session revocation | User/session, network/risk | Ownership checks; recent assurance for bulk action |
+
+Shared rules: generic enumeration-resistant responses; cross-instance consistent rate-limit authority; fail closed for OTP, recovery, step-up and credential changes if abuse-control authority is unavailable; bounded/idempotent delivery retries; monitoring for credential stuffing, destination spraying, OTP bombing, refresh replay and recovery abuse. Temporary throttles are bounded and recoverable. They cannot permanently disable an account without a separately authorized security-hold decision.
+
+### 27.8 F14-A08 — assurance context and freshness (MEDIUM)
+
+A server-authoritative assurance context is bound to User and session and records authentication method/time, step-up method/time, purpose, expiry and correlation/event reference.
+
+- Recent reauthentication window for sensitive account actions: 10 minutes.
+- Email OTP validity: 5 minutes.
+- Step-up proof is single-use, session-bound and purpose-bound.
+- A proof for one purpose cannot authorize another.
+- A proof cannot be replayed across sessions or Users.
+
+| Action | Required assurance |
+|---|---|
+| Routine authenticated reads | Valid active session |
+| Password change | Current-password reauthentication + email OTP |
+| Password reset | Verified-email recovery challenge; revoke all sessions |
+| Email change | Recent password reauthentication + OTP to candidate email; notify old email |
+| Phone change | Recent password reauthentication + candidate-phone verification; email remains login identifier |
+| Logout current session | Valid session |
+| Logout all sessions | Recent password reauthentication |
+| Revoke another session | Recent password reauthentication |
+| Self-deactivation | Recent password reauthentication + email OTP |
+| Reactivation | Verified-email challenge + password proof; normal new login |
+| Closure request | Recent password reauthentication + email OTP |
+| Security-hold release | Authorized platform security workflow; user step-up alone is insufficient |
+
+Missing, expired, wrong-purpose or cross-session assurance denies the action.
+
+### 27.9 F14-A09 — remembered-device trust (MEDIUM)
+
+A remembered-device marker is a random opaque revocable convenience/risk signal, never an authentication factor, session credential or identity proof.
+
+- Issue only after password authentication and any required email OTP step-up.
+- Bind to global User and device-marker record; persist only protected digest/verifier.
+- Maximum lifetime 30 days unless shorter risk policy applies.
+- Rotate on successful use; reject superseded marker reuse.
+- Revoke on user request, password reset/change, suspected compromise, deactivation, security hold or closure.
+- Missing, malformed, expired, replayed or unverifiable marker means untrusted device and required email OTP step-up.
+- Device loss/browser-data clearing requires normal reauthentication.
+- Use coarse device label/user-agent summary only; invasive fingerprinting is not required or identity proof.
+- Marker theft alone never bypasses password or risk-triggered OTP.
+
+### 27.10 F14-A10 — session revocation and tenant-membership freshness (MEDIUM)
+
+Server-side session state is authoritative. After a revocation transaction commits, the affected session is unusable on the next authorization decision; stale access-token claims cannot restore it.
+
+- Every authenticated request checks session validity and User.is_active.
+- Every tenant mutation and security-sensitive tenant operation checks current BusinessMembership, Business and relevant Outlet status and F0.1.5 permission using authoritative state.
+- Active security hold and account-lifecycle restrictions are checked before session issuance and for sensitive operations.
+- Membership suspension/revocation and Business/Outlet suspension/closure apply to the next relevant authorization decision after their authoritative transaction commits.
+- No stale role, outlet-access or membership claim in a token may authorize a request.
+- Non-sensitive read caches, if used, have maximum 30-second staleness and reliable cross-instance invalidation.
+- Sensitive operations and tenant mutations bypass stale authorization caches or use authoritative/versioned checks with fail-closed behavior. Cache invalidation failure denies the affected sensitive operation.
+- Session revocation, User deactivation, security hold and logout-all are immediately effective after commit.
+- F0.1.1 tenant isolation and RLS defense-in-depth remain unchanged.
+
+### 27.11 F14-A11 — identifier-change invariants (MEDIUM)
+
+MVP login identifier is verified email. Phone is optional and is not a login/recovery channel.
+
+1. Pending email candidate is never login/recovery proof.
+2. Existing verified email remains active until candidate verification and atomic claim succeed.
+3. Candidate must pass global uniqueness; concurrent claims have one winner.
+4. Conflict/failure leaves existing email unchanged and verified.
+5. Removing the only verified email is prohibited. A replacement email must be verified before old email removal/replacement.
+6. Phone may be added/changed/removed as optional contact data under its own verification policy, but cannot replace verified email login requirement.
+7. Email-to-phone replacement as sole login identifier is prohibited.
+8. Initiation requires recent password reauthentication; completion requires purpose-bound OTP to candidate email.
+9. Notify old verified email and new email where delivery is available.
+10. Successful email change revokes all sessions and remembered-device markers; next login uses new verified email.
+11. Pending changes expire under documented policy and may be cancelled; expiry never changes current verified identifier.
+12. Identifiers are not automatically released on deactivation/closure.
+
+### 27.12 F14-A12 — regression traceability (LOW)
+
+Existing AUTH-T001–T160 scenarios remain proposed design scenarios. The following named remediation cases are added as explicit acceptance coverage; they are not executed tests.
+
+| Test ID | Finding | Scenario | Expected assertion |
+|---|---|---|---|
+| AUTH-R01 | A01 | Verified email + correct password | Exact verified email required; step-up where triggered |
+| AUTH-R02 | A01 | Unverified submitted email while another identifier is verified | Denied; another identifier does not authorize it |
+| AUTH-R03 | A01/A02 | Phone-only verified account attempts login/recovery | Denied; verified email required |
+| AUTH-R04 | A02 | Email provider outage during required OTP | Retryable failure; no fallback/bypass |
+| AUTH-R05 | A03 | Closure with active sessions/challenges | Sessions revoked; challenges invalidated |
+| AUTH-R06 | A03 | Last active Owner requests closure/deactivation | Blocked until ownership invariant satisfied |
+| AUTH-R07 | A03 | Closure/erasure with financial history | Required business, bill, payment and audit history preserved |
+| AUTH-R08 | A03 | Identifier release after closure | No automatic release |
+| AUTH-R09 | A04 | Active hold blocks login and invalidates sessions | No session or tenant access |
+| AUTH-R10 | A04 | Hold review deadline passes | Hold remains until authorized release |
+| AUTH-R11 | A04 | Unauthorized actor attempts release | Denied and recorded |
+| AUTH-R12 | A05 | Valid self-reactivation | Email proof, password proof and lifecycle guards required |
+| AUTH-R13 | A05 | Reactivation of closed/held account | Self-reactivation denied |
+| AUTH-R14 | A06 | 12/128 code-point boundaries | Boundary values accepted when byte cap satisfied |
+| AUTH-R15 | A06 | Over 128 code points or 512 UTF-8 bytes | Rejected before hashing; no truncation |
+| AUTH-R16 | A06 | Unicode/malformed surrogate/normalization variants | Consistent UTF-8/code-point rules; no silent normalization |
+| AUTH-R17 | A07 | Login/OTP/recovery destination spraying | Layered throttles activate without permanent unauthenticated lockout |
+| AUTH-R18 | A07 | Abuse-control authority unavailable | Sensitive authentication/recovery fails closed |
+| AUTH-R19 | A08 | Expired or wrong-purpose step-up | Sensitive action denied |
+| AUTH-R20 | A08 | Step-up replayed in another session | Rejected; single-use/session-bound |
+| AUTH-R21 | A09 | Remembered-device marker stolen/replayed | Marker alone cannot authenticate; replay rejected |
+| AUTH-R22 | A09 | Marker missing/expired/revoked | Device untrusted; required email OTP step-up |
+| AUTH-R23 | A10 | Logout-all/revocation after commit | Revoked session rejected at next authorization |
+| AUTH-R24 | A10 | Membership/Business/Outlet suspension with stale token | Tenant mutation denied using current state |
+| AUTH-R25 | A10 | Authorization cache invalidation failure | Sensitive operation fails closed |
+| AUTH-R26 | A11 | Email change while candidate pending | Old verified email remains login identifier |
+| AUTH-R27 | A11 | Candidate conflict/concurrent claim | One winner; loser retains old verified email |
+| AUTH-R28 | A11 | Attempt to remove last verified email | Rejected; MVP login eligibility preserved |
+| AUTH-R29 | A11 | Successful email change | Sessions/device markers revoked; new email used next login |
+| AUTH-R30 | A12 | Finding-to-test traceability | Every A01–A12 maps to named cases and expected assertions |
+
+### 27.13 consolidated finding disposition
+
+| Finding | Severity | Resolution |
+|---|---|---|
+| F14-A01 | High | §27.1 |
+| F14-A02 | High | §27.2 |
+| F14-A03 | High | §27.3 |
+| F14-A04 | High | §27.4 |
+| F14-A05 | Medium | §27.5 |
+| F14-A06 | Medium | §27.6 |
+| F14-A07 | Medium | §27.7 |
+| F14-A08 | Medium | §27.8 |
+| F14-A09 | Medium | §27.9 |
+| F14-A10 | Medium | §27.10 |
+| F14-A11 | Medium | §27.11 |
+| F14-A12 | Low | §27.12 |
+
+All twelve findings now have documented resolutions under the owner's approved design direction. This is remediation documentation, not proof that the findings passed audit. A fresh consolidated audit of the entire updated document and inherited F0.1.1–F0.1.3 contracts is mandatory before final closure.
+
+### 27.14 deferred items and implementation-readiness gates
+
+Deferred:
+- SMS/voice/WhatsApp authentication and phone-only login.
+- OAuth, passkeys and TOTP.
+- Manual high-assurance lost-identifiers recovery and platform operator hold/reactivation workflow (F0.1.8).
+- Shared audit persistence, outbox/inbox, idempotency and retention mechanics (F0.1.7).
+- API-wide envelopes, cookie/header transport, CSRF/CORS and common errors (F0.2).
+- Applicable legal retention periods, erasure basis and backup deletion schedule: legal/compliance decision required before production.
+- Exact deployment rate-limit thresholds and Argon2id resource parameters: threat/traffic and hardware validation required before production.
+
+Until a deferred capability is designed and authorized, it remains unavailable; no insecure fallback is permitted.
+
+**Implementation-readiness checklist:** identifier rules, lifecycle transitions, API semantics, session/assurance rules, abuse controls, concurrency/failure behavior, audit/notification events, retention boundaries, cross-module contracts and named regression assertions are specified above. Implementation remains prohibited by the project-wide gate. No test execution is claimed.
