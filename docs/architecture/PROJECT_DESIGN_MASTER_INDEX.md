@@ -1,0 +1,165 @@
+# Billing WhatsApp — Project Design Master Index & Handover
+
+**Project:** Cafe Billing + Customer Growth Platform  
+**Document ID:** PROJECT-DESIGN-MASTER-INDEX  
+**Status:** WORKING BASELINE — ROADMAP AND MODULE BOUNDARIES REQUIRE OWNER REVIEW  
+**Version:** 0.1  
+**Last updated:** 2026-12-16  
+**Strategy baselines:** `docs/BLUEPRINT.md`, `docs/MARKET_TRUTH.md`
+
+---
+
+## 1. Purpose and mandatory project rule
+
+This document is the single handover index for design progress, approved decisions, dependencies, open design work and the exact next action. Update it whenever a module is audited, approved, closed or its next action changes.
+
+**LOCKED OWNER WORKFLOW:** Complete the design of the entire project before starting implementation.
+
+For every module, complete:
+1. Scope, goals, non-goals and domain boundaries.
+2. Entities, ownership, relationships and lifecycle/state machines.
+3. Business rules, invariants, calculations and edge cases.
+4. Tenant isolation, authentication, authorization and privacy requirements.
+5. API/event/provider contracts and integration dependencies.
+6. Concurrency, idempotency, retries, failure/recovery and offline behavior where relevant.
+7. Data retention, auditability, observability and operational requirements.
+8. Consolidated design audit, remediation, documentation and explicit owner approval.
+
+**No implementation before project-wide design completion.** Django models, SQL/DDL, migrations, database changes, RLS activation, APIs, services, UI, integrations, production deployment and branch merge are not authorized by a design approval. After every module and cross-module integration contract is designed, audited, documented and owner-approved, obtain a separate explicit owner authorization before implementation.
+
+Design scenarios/test plans are not test execution. Never report tests green unless they were actually run and results verified.
+
+## 2. Current project baselines
+
+| Document | Status | Location |
+|---|---|---|
+| Market Truth v1.0 | Locked | [docs/MARKET_TRUTH.md](../MARKET_TRUTH.md) |
+| Product Blueprint v1.0 | Locked | [docs/BLUEPRINT.md](../BLUEPRINT.md) |
+| F0.1.1 Multi-Tenant Security, Isolation & Scalability | Design approved | [MULTI_TENANT_SECURITY_ISOLATION_SCALABILITY.md](./MULTI_TENANT_SECURITY_ISOLATION_SCALABILITY.md) |
+| F0.1.2 Database Architecture | Design approved | [DATABASE_ARCHITECTURE_DESIGN.md](./DATABASE_ARCHITECTURE_DESIGN.md) |
+| F0.1.3 Core Database Schema | **Design closed with owner approval** | [CORE_DATABASE_SCHEMA_DESIGN.md](./CORE_DATABASE_SCHEMA_DESIGN.md) |
+
+### F0.1.3 closure record
+
+- Owner closure approval received: **2026-12-16**.
+- Final consolidated closure audit: passed with correction; zero open Critical/High design findings.
+- Final Low documentation traceability issue was corrected and verified.
+- Regression scenarios 1–196 are documented design cases; they have **not** been represented as executed tests.
+- Closure commit: `374e8cea6a2bfde7770387dd10ec49c9e3046afd`.
+- Document blob SHA: `fc7d2216542b25d8ed76a11c2718a2b10ee7c8ca`.
+- Design branch: `design/f0-1-3-core-database-schema`.
+- Implementation authorization: **NOT GRANTED**.
+
+## 3. Status definitions
+
+- **Not Started:** No substantive design document/work completed.
+- **Inventory Pending:** Existing baseline/repository docs must be reviewed to define scope and avoid duplication.
+- **In Progress:** Design work is actively being prepared.
+- **Audit Pending:** Draft exists and requires consolidated audit.
+- **Remediation Pending:** Audit findings need resolution and documentation.
+- **Owner Approval Pending:** Audit passed; explicit owner decision required.
+- **Approved / Closed:** Owner approved the complete design checkpoint; implementation still prohibited by the project-wide gate.
+- **Deferred:** Explicitly excluded from the current module and assigned to a named later design checkpoint.
+
+## 4. Design checkpoint register
+
+The table is a working inventory derived from the locked Blueprint, Market Truth and completed foundation designs. **The sequence and checkpoint IDs below are provisional until the complete module/dependency audit and owner review are done.** Do not interpret a row as implementation authorization.
+
+| Proposed checkpoint | Module / design scope | Current status | Dependency / notes |
+|---|---|---|---|
+| F0.1.1 | Multi-tenant security, isolation and scalability | **Approved / Closed** | Foundation baseline |
+| F0.1.2 | Database architecture | **Approved / Closed** | F0.1.1 |
+| F0.1.3 | Core identity, Business, Membership, Outlet, Role/Permission catalogue and OutletAccess schema | **Approved / Closed** | F0.1.1 + F0.1.2; 196 design scenarios documented |
+| F0.1.4 | Authentication and account lifecycle: signup, login, verified identifiers, OTP, sessions, recovery, MFA/OAuth policy, credential/security lifecycle | **Not Started** | Uses global User from F0.1.3; confirm scope against Blueprint |
+| F0.1.5 | RBAC and authorization matrix: role-permission mapping, permission catalogue, business/outlet action matrix, object-level authorization | **Not Started** | Five centrally managed roles and catalogue constraints from F0.1.3 |
+| F0.1.6 | Invitation, membership lifecycle and ownership transfer: invite/accept/expiry, activation, suspension/revocation, transfer | **Not Started** | Depends on F0.1.3, F0.1.4 and F0.1.5; A09/A10/A11 contracts already constrain design |
+| F0.1.7 | Audit, idempotency, outbox/inbox and reliable event processing | **Not Started** | Required by F0.1.1–F0.1.3; audit schema explicitly deferred from F0.1.3 |
+| F0.1.8 | Platform support/admin access and operational security workflows | **Inventory Pending** | CORE-11 boundary approved; operational schema/workflow deferred |
+| F0.2 | Core application foundation and shared platform contracts: configuration, health/readiness, IDs/time, errors, logging, API conventions | **Inventory Pending** | Blueprint Foundation; inspect existing repository structure before defining scope |
+| F0.3 | Business/outlet setup and settings: business profile, outlet configuration, timezone/currency and operational settings | **Inventory Pending** | F0.1 foundation; avoid duplicating F0.1.3 schema |
+| F0.4 | Catalog and pricing: categories, products, variants, modifiers/add-ons, availability, price history/rules | **Not Started** | Business/outlet and tax contracts |
+| F0.5 | Tax/GST and bill numbering: classifications, inclusive/exclusive tax, effective dates, intra/interstate components, invoice breakdown and numbering | **Not Started** | Catalog/pricing + business location/configuration; validate current compliance before release |
+| F0.6 | Orders, bills and KOT transaction engine: order types, line items, discounts, totals, status transitions, void/refund boundaries, KOT linkage | **Not Started** | Catalog + tax; payment boundary must be explicit |
+| F0.7 | Payments and reconciliation: cash/UPI/card, split tenders, payment lifecycle, duplicate protection, reconciliation, refund settlement | **Not Started** | Transaction engine; idempotency/audit foundations |
+| F0.8 | Customer identity, customer graph and consent: matching, profiles, deduplication/merge, transaction links, consent purposes, opt-out, retention/export | **Not Started** | Transaction events + privacy/audit foundations |
+| F0.9 | Inventory: stock items, units, product mapping, movements, adjustments, low-stock rules; recipe/BOM deferred unless evidence requires | **Not Started** | Catalog and transaction events |
+| F0.10 | Offline-first POS and synchronization: local transaction identity, queue, ordering, retry/backoff, conflict detection, reconciliation, sync states | **Not Started** | Transaction contracts + idempotency/outbox; hardware/client boundary |
+| F0.11 | WhatsApp and engagement provider integration: provider abstraction, templates, outbound/inbound, webhooks, delivery states, consent/frequency enforcement | **Not Started** | Customer consent + reliable event processing |
+| F0.12 | Customer intelligence: lifecycle, segments, return interval, overdue ratio, value metrics, explainable opportunity rules, next-best-action | **Not Started** | Customer graph + transaction history |
+| F0.13 | Growth/campaigns and attribution: audience definitions/snapshots, eligibility, approvals, execution, offers/rewards references, attribution, experiments later | **Not Started** | Intelligence + WhatsApp + consent |
+| F0.14 | Reporting and analytics: sales, payments, product performance, customer/retention, campaign revenue and operational KPIs | **Not Started** | Authoritative domain/event contracts |
+| F0.15 | External integrations and data portability: external POS ingestion, import/export, webhooks, adapters and reconciliation | **Not Started** | Stable domain APIs/events; future external POS capability |
+| F0.16 | Pilot hardening and operations: security review, backup/recovery, observability, support, printer/device validation, performance and failure drills | **Not Started** | All MVP modules and end-to-end contracts |
+
+## 5. Cross-module contracts that must be designed
+
+These are project-wide integration subjects, not assumptions that a module can decide in isolation:
+
+- Global User identity, verified identifiers and authentication/session context.
+- Active Business membership and active Outlet authorization context.
+- Five-role permission model and object-level authorization.
+- Business/Outlet lifecycle gates and same-business referential integrity.
+- Tenant scoping for every business-owned record and every read/write path.
+- Money representation, currency, rounding, tax calculation and financial immutability.
+- Order → bill → payment → refund/void lifecycle and reconciliation.
+- Transaction/customer identity linkage and consent enforcement.
+- Audit event format, actor attribution, correlation IDs and retention.
+- Idempotency key scope, request replay behavior and duplicate handling.
+- Outbox/inbox event delivery, ordering, retry and poison-message handling.
+- Offline client-generated IDs, synchronization, conflict policy and server reconciliation.
+- WhatsApp provider isolation, webhook authenticity, delivery states and rate/frequency controls.
+- Customer data export, deletion/retention and privacy obligations.
+- Reporting definitions and source-of-truth ownership.
+- External POS import mapping and attribution provenance.
+
+No module is design-closed until its own contract and affected cross-module contracts are consistent.
+
+## 6. Locked decisions and change control
+
+1. `docs/BLUEPRINT.md` and `docs/MARKET_TRUTH.md` are locked strategy baselines.
+2. Business is the tenant root; Outlet is subordinate; User is global.
+3. Neon PostgreSQL, shared application schema, UUID IDs and tenant-aware relationships are foundation decisions.
+4. RLS is defense in depth; application authorization remains mandatory.
+5. Five centrally managed MVP roles: Owner, Admin, Manager, Cashier, Viewer.
+6. Business and Outlet lifecycle, last-active-owner, outlet scope and grant immutability rules in F0.1.3 remain binding.
+7. Offline-first billing and transaction integrity are product requirements.
+8. Customer identity and consent are first-class domains.
+9. WhatsApp is a provider-isolated engagement channel, not the product identity.
+10. Initial customer intelligence is deterministic and explainable; no opaque AI dependency in v1.
+11. Any change to approved architecture, security, tenancy, money, transaction, consent or product scope requires explicit review and owner approval before implementation.
+
+## 7. Documentation and GitHub change-control procedure
+
+For every document update:
+1. Fetch the latest file from the intended target branch.
+2. Review current content and preserve all approved decisions.
+3. Change only the explicitly approved scope.
+4. Update using the latest blob SHA.
+5. Fetch the file again from GitHub and verify the intended change and protected content.
+6. Record branch, file link, commit SHA, blob SHA, audit result and remaining open items here.
+
+Do not claim a file was updated or verified without a successful GitHub response and post-update fetch.
+
+## 8. Implementation authorization gate
+
+**Current project-wide status: DESIGN PHASE — IMPLEMENTATION NOT AUTHORIZED.**
+
+Implementation may begin only after:
+- every module in the final owner-approved inventory has a complete design;
+- all module dependencies and cross-module integration contracts are resolved;
+- each module has passed a consolidated design audit and all Critical/High findings are closed or explicitly owner-accepted;
+- each design document is verified in GitHub;
+- the master index records every module as Approved / Closed or explicitly deferred by owner decision; and
+- the owner gives a separate explicit project-wide implementation authorization.
+
+Closing an individual design checkpoint does not satisfy this gate.
+
+## 9. Exact handover / next action
+
+**Last completed action:** F0.1.3 final consolidated closure audit passed with correction; owner approved closure on 2026-12-16; closure status was written to GitHub and verified.
+
+**Next action:** Start a design-only repository and product-scope inventory for **F0.1.4 Authentication & Account Lifecycle**. First inspect the current repository and all relevant baseline documents, identify existing authentication decisions and dependencies, then prepare one consolidated design scope and open-questions list. Do not implement code, SQL, migrations, APIs or UI. Confirm whether the proposed checkpoint inventory and sequence need adjustment before treating them as locked.
+
+**Current branch for this handover record:** `design/f0-1-3-core-database-schema`.
+
+**Next chat should begin by reading this index, then F0.1.3, F0.1.2, F0.1.1, Blueprint and Market Truth before doing further design work.**
