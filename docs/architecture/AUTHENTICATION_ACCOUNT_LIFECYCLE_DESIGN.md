@@ -146,7 +146,7 @@ Rationale:
 | AUTH-03 Signup verification | Verified email is mandatory for MVP signup/login eligibility; phone remains optional. | Preserves nullable core User fields; phone-only login is deferred. | Owner-approved |
 | AUTH-04 Login step-up | Email OTP on first/untrusted device, elevated-risk login and defined sensitive actions; no OTP on routine trusted-device login absent risk trigger. | Every-login OTP is not selected for MVP. | Owner-approved |
 | AUTH-05 OTP delivery | Email only in MVP through provider-neutral delivery boundary; SMS is future design; WhatsApp excluded. | No silent fallback to an unverified or unsupported channel. | Owner-approved |
-| AUTH-06 OTP policy | 8-digit cryptographically random code; 5-minute validity; 5 verification attempts; resend cooldown 60 seconds; rolling limits by challenge, account, destination and IP. Store only keyed digest; single-use and purpose-bound. | Shorter validity increases delivery-expiry failures; higher attempts increase guessing risk. | Approval required |
+| AUTH-06 OTP policy | 8-digit cryptographically random code; 5-minute validity; 5 verification attempts; 60-second resend cooldown; one active challenge per User + purpose + destination; keyed digest, single-use and purpose-bound. | Rolling send/verify quotas remain versioned controls; pre-production tuning is required. | Owner-approved design direction |
 | AUTH-07 Password policy | 12–128 Unicode code points; maximum UTF-8 encoded size 512 bytes; no silent trim/normalization/truncation; Argon2id. | Password limits owner-approved; hashing parameters benchmarked before deployment. | Owner-approved |
 | AUTH-08 Session model | Opaque random bearer credentials backed by server-side session records; store only token digests; short-lived access credential plus rotating refresh credential. | JWT reduces lookup dependency but complicates immediate revocation and stale authorization. | Approval required |
 | AUTH-09 Session lifetime | Proposed access 15 minutes; refresh idle 7 days and absolute 30 days; rotate on use; revoke family on replay; logout current and logout-all supported. | Longer refresh reduces re-login but increases stolen-token exposure. | Approval required |
@@ -154,7 +154,7 @@ Rationale:
 | AUTH-11 Recovery | Verified-email challenge + password reset; no phone/SMS/WhatsApp fallback in MVP; all-channel loss requires separately approved high-assurance support recovery. | No knowledge-question or informal operator bypass. | Owner-approved |
 | AUTH-12 Identifier changes | Pending candidate record; prove control of new destination; notify old verified destination; atomically claim after verification; old value remains active until commit. Revoke sessions or require re-authentication after change. | Immediate replacement risks lockout and identifier hijack. | Approval required |
 | AUTH-13 MFA/passkeys/OAuth | MVP: password + email step-up; no OAuth, passkeys or TOTP in initial scope. Design extension points only. | OAuth adds account-linking and provider outage risks; passkeys require recovery support. | Approval required |
-| AUTH-14 Abuse controls | Layered throttling, generic public responses, progressive delays/risk challenges, no permanent automatic account lockout from unauthenticated attempts. | Hard lockout permits denial-of-service; CAPTCHA alone is not sufficient. | Approval required |
+| AUTH-14 Abuse controls | Layered action-specific throttling, generic public responses, progressive delays and no permanent account lockout from unauthenticated attempts. | Exact deployment thresholds require threat/traffic validation before production. | Remediation design documented |
 | AUTH-15 Security notifications | Notify verified destination on new login/device, password reset/change, identifier change, session revocation and account-state change; never include secrets. | Too many notifications create fatigue; event severity policy needed. | Approval required |
 | AUTH-16 Audit/retention | Emit structured security events with actor/subject/outcome/correlation/time and minimized network/device metadata; retention schedule finalized in F0.1.7/legal review. | Retaining raw IP/device data indefinitely conflicts with minimization. | Approval required |
 | AUTH-17 Device/session visibility | Session inventory with coarse device label, created/last-seen, approximate IP metadata and revocation; do not treat browser/device fingerprint as identity proof. Offline POS device credentials are separate. | Detailed fingerprinting is invasive and spoofable. | Approval required |
@@ -416,6 +416,12 @@ A User may belong to multiple Businesses. The authenticated session remains glob
 
 The User core `is_active` field remains the authoritative account enabled/disabled gate. Do not add an independent account status field that can contradict it without an explicit F0.1.3 change request.
 
+Lifecycle record invariants: ACTIVE requires User.is_active=true; DEACTIVATED, CLOSURE_REQUESTED, CLOSED, ERASURE_PENDING and ERASURE_COMPLETED require User.is_active=false. A security hold is independent and may coexist with any lifecycle state, but blocks authentication until released.
+
+Allowed lifecycle transitions: ACTIVE → DEACTIVATED or CLOSURE_REQUESTED; DEACTIVATED → ACTIVE or CLOSURE_REQUESTED; CLOSURE_REQUESTED → DEACTIVATED (request withdrawn before closure, through controlled reactivation checks) or CLOSED; CLOSED → ERASURE_PENDING → ERASURE_COMPLETED. CLOSED and ERASURE_COMPLETED are not self-reactivatable. CLOSURE_REQUESTED immediately disables login, sets User.is_active=false, revokes sessions and invalidates challenges. Cancellation is allowed only before CLOSED and is processed as a guarded reactivation.
+
+No transition may violate the F0.1.3 last-active-Owner invariant. Any ownership transfer must complete first.
+
 ### 11.2 Who may change state
 
 - User may request self-deactivation/closure through authenticated, recently reauthenticated flow and email OTP where required; lifecycle transitions follow Section 27.
@@ -539,8 +545,11 @@ All routes are versioned under `/api/v1/auth/`. Exact HTTP methods and path nami
 | `POST /identifiers/change` | Authenticated + recent auth | Start pending identifier change |
 | `POST /identifiers/verify-change` | Challenge-bound | Verify candidate and atomically claim |
 | `GET /me` | Authenticated | Return minimal global profile and verification state; no Business role authority |
-| `POST /account/deactivate` | Authenticated + recent auth | Request controlled self-deactivation |
+| `POST /account/deactivate` | Authenticated + recent auth + email OTP | Request controlled self-deactivation |
 | `POST /account/reactivation-request` | Public / controlled | Begin controlled reactivation; generic response |
+| `POST /account/closure-request` | Authenticated + recent auth + email OTP | Request closure; immediately disable login and revoke sessions; closure completion follows ownership/legal/retention checks |
+| `POST /account/closure-request/cancel` | Authenticated recovery/reactivation flow + email proof | Withdraw closure request before CLOSED; guarded reactivation only |
+| `GET /account/lifecycle` | Authenticated or controlled flow reference | Return caller-safe lifecycle state; never expose internal hold/investigation details |
 
 ### 15.1 Common request/response rules
 
@@ -582,6 +591,9 @@ The following logical records are recommended. Physical schema, columns, indexes
 | Logical record | Purpose | Key invariants |
 |---|---|---|
 | User (F0.1.3) | Global identity/profile | No tenant ID; global canonical identifier uniqueness; F0.1.3 requires at least one verified identifier; F0.1.4 MVP login additionally requires verified email |
+| AccountLifecycle | Account lifecycle state and transition history | User-bound; no competing enabled boolean; transitions must remain consistent with User.is_active; closure/erasure guarded by Owner and retention invariants |
+| SecurityHold | Independent authentication restriction | User-bound; authorized actor/reason/review/release history; active hold blocks login/session and tenant access; no auto-release on expiry |
+| IdentifierReservation | Optional retention-safe identifier reservation after approved erasure | Canonical identifier protected against reuse where policy requires; no automatic release; physical design and legal basis require separate review |
 | Credential | Password credential material | One current credential per User in MVP; encoded Argon2id hash only; no plaintext; credential version/change timestamps |
 | IdentifierVerification | Verification state for email/phone | User + identifier + verified timestamp; cannot bypass global unique claim |
 | PendingIdentifierChange | Candidate identifier transition | Separate candidate; one controlled pending change per identifier type/User; atomic claim; old value preserved |
@@ -1107,7 +1119,7 @@ Owner-approved limits:
 - Spaces and passphrases allowed.
 - No silent trimming, case conversion, Unicode normalization or truncation.
 - Reject malformed Unicode and invalid surrogate sequences.
-- Enforce bounded request size before expensive hashing.
+- Enforce bounded request size before expensive hashing; proposed maximum JSON request body for authentication endpoints is 16 KiB, with password UTF-8 payload independently capped at 512 bytes.
 - Apply the same validation/encoding contract at registration, login input handling, password change and reset.
 - Encode validated password as UTF-8 bytes for the vetted Argon2id implementation.
 - Never log or return raw passwords or encoded password hashes.
