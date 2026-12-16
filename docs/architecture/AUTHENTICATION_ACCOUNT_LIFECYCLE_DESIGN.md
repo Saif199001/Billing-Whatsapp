@@ -1309,3 +1309,303 @@ The owner-approved remediation decisions above resolve the selected channel, pas
 These are not additional F14-A01–A12 findings and must not be reported as if the remediation package failed. They are remaining owner decisions required to complete the full AUTH-01–AUTH-18 design scope. The proposed defaults are not locked merely by appearing in this table.
 
 **Next owner gate:** Present the seven decisions together with concise trade-offs and request explicit approve/amend/defer decisions. Then update the complete design and repeat the consolidated audit. Until those decisions and the audit are complete, F0.1.4 remains open and F0.1.5 must not start.
+
+
+### 27.16 AUTH-08 — session credential and server-side session contract (PROPOSED; OWNER APPROVAL PENDING)
+
+**Recommended decision:** Use opaque, cryptographically random bearer credentials backed by authoritative server-side session records. Do not use self-contained JWTs as the session authority in the MVP.
+
+**Rationale and trade-off:** Server-side opaque sessions make logout, logout-all, account holds, password resets, refresh replay response and immediate revocation enforceable without waiting for token expiry. They require a database/cache lookup on authenticated requests and careful availability/scaling design. A self-contained JWT is cheaper to validate but creates a revocation/freshness problem and duplicates tenant authorization claims. The project has already selected authoritative membership and session freshness, so opaque sessions are the more coherent MVP choice.
+
+**Credential contract**
+- Generate at least 256 bits of cryptographically secure randomness independently for each access and refresh secret. Encode using URL-safe base64 without padding; never derive one secret from another.
+- Use an unguessable public session identifier distinct from either secret. A session identifier is a lookup handle, not a credential.
+- Persist a keyed HMAC-SHA-256 digest of each secret using a dedicated, versioned server-side pepper/key. Do not store raw access or refresh secrets. Do not reuse OTP-digest keys or expose keys to the database.
+- Compare digests in constant time. Key version is stored with the digest; rotation supports overlapping verification keys and controlled re-issue. Compromise of the HMAC key triggers revocation/rotation of affected sessions.
+- Access and refresh credentials are distinct, purpose-bound and accepted only at their designated endpoints. A refresh credential cannot call application APIs; an access credential cannot refresh.
+- Access credential is short-lived and is checked against its session's active state, expiry, User activity, lifecycle and security hold. It does not itself carry authoritative Business roles, Outlet grants or permissions.
+- Session creation occurs only after password verification, exact verified-email eligibility, account-state checks and any required step-up. No usable session or refresh credential is issued while a required step-up is pending.
+- One successful primary authentication creates one session family. Explicit user-initiated additional-device login creates a separate session; sessions are not silently shared across devices.
+
+**Refresh rotation and replay**
+1. Client submits the current refresh secret to the refresh endpoint.
+2. Server validates digest, session/family state, purpose, idle and absolute expiry, User activity, lifecycle/security hold and required assurance.
+3. In one short database transaction, consume the current refresh token version, create the next random refresh secret/digest, update last-refresh/idle-expiry and record rotation lineage.
+4. Return the new access and refresh credentials once. The old refresh credential becomes invalid after commit.
+5. Concurrent refresh attempts are serialized by a row lock or compare-and-swap version. Only one can succeed; a stale/replayed token is not allowed to create a second successor.
+6. Confirmed reuse of a consumed refresh token revokes the entire affected session family and requires fresh password authentication. Record a high-severity security event and notify the verified email.
+7. The client must serialize refresh operations and must not run parallel refresh calls for one session. A lost refresh response may require reauthentication; no indefinite grace period or silent reuse is allowed in the MVP.
+
+**Failure behavior**
+- If the database/session authority is unavailable, authentication and refresh fail closed; never accept an unverified cached credential.
+- If the response is lost after the rotation transaction commits, the old refresh credential remains consumed. The user may need to sign in again. The client must not retry the old token indefinitely.
+- A failed/rolled-back rotation leaves the previous refresh credential valid and creates no partial successor.
+- Credential values, cookies, Authorization headers, refresh request bodies and reset links are redacted from logs, traces, error reports and analytics.
+
+**Logical session record minimum**
+session_id, user_id, credential family/version, access_digest/key_version/access_expires_at, refresh_digest/key_version/refresh_expires_at, created_at, last_authenticated_at, last_seen_at, refresh_last_used_at, idle_expires_at, absolute_expires_at, revoked_at, revocation_reason, authentication_method, assurance_level, step_up_at, device_marker_id (nullable), coarse_client_metadata, last_ip_metadata (privacy-minimized), and optimistic concurrency/version field.
+
+**Transport boundary**
+- The authentication contract must not prescribe raw secrets in query strings, URLs or browser localStorage.
+- Browser transport must use Secure, HttpOnly, appropriately SameSite cookies with CSRF protection where cookie authentication is selected. Native clients must use OS-protected credential storage. Exact cookie/header, CORS, CSRF and per-client transport profile is an F0.2 API-foundation dependency and must be approved before endpoint implementation.
+- Transport ambiguity is a release blocker, not permission to store bearer secrets in insecure client storage.
+
+**Proposed API semantics**
+- POST /auth/login creates a session only after full authentication/required step-up.
+- POST /auth/refresh rotates the refresh credential atomically.
+- POST /auth/logout revokes the current session; repeated logout is idempotent.
+- POST /auth/logout-all revokes all User sessions; repeated calls are idempotent.
+- GET /auth/sessions lists caller-owned session metadata only.
+- DELETE /auth/sessions/{session_id} revokes a caller-owned session; cross-user IDs return a generic not-found/denied response.
+- POST /auth/sessions/{session_id}/step-up begins or completes the separate assurance challenge according to the challenge API contract.
+- No endpoint accepts a caller-supplied user_id to choose whose sessions are created, listed or revoked.
+
+### 27.17 AUTH-09 — session lifetime, refresh and revocation policy (PROPOSED; OWNER APPROVAL PENDING)
+
+**Recommended MVP defaults**
+| Control | Proposed value | Semantics |
+|---|---:|---|
+| Access credential lifetime | 15 minutes | Fixed expiry from issuance; never extended in place |
+| Refresh idle lifetime | 7 days | Refreshed only by a successful rotation |
+| Refresh absolute lifetime | 30 days | Fixed from initial session creation; never extended by rotation |
+| Refresh rotation | Every successful refresh | One-time use; successor committed atomically |
+| Remembered-device marker | Maximum 30 days | Separate revocable risk signal; not a session or authentication factor |
+| Authorization cache for non-sensitive reads | Maximum 30 seconds | Existing F14-A10 contract; sensitive operations bypass stale cache |
+
+**Clock and expiry rules**
+- Persist all timestamps as UTC timestamptz and compare against authoritative server/database time, not client clock.
+- Expiry is exclusive: credential is invalid at or after expires_at.
+- Refresh idle expiry is min(last successful refresh + 7 days, absolute expiry).
+- Successful refresh does not extend absolute expiry.
+- A normal access-authenticated request does not extend refresh idle expiry; only a successful refresh does. This prevents background polling from keeping sessions alive indefinitely.
+- Expired sessions are invalid even if a cleanup job has not physically removed or archived the row. Cleanup is storage maintenance only, never an authorization mechanism.
+- Device marker expiry is independent. A valid marker may suppress a new-device challenge only when all other risk rules allow; it never extends a session.
+
+**Revocation matrix**
+| Event | Required action |
+|---|---|
+| User logout | Revoke current session and its refresh family |
+| User logout-all | Revoke all active sessions and remembered-device markers |
+| Password reset or password change | Revoke all sessions and remembered-device markers; require fresh login |
+| Successful verified-email change | Revoke all sessions and remembered-device markers |
+| User deactivation, closure request or closure | Revoke all sessions, invalidate outstanding challenges and markers |
+| Security hold or suspected account compromise | Revoke all sessions and markers; invalidate outstanding auth/recovery challenges |
+| Confirmed refresh-token replay | Revoke the affected session family; risk policy may escalate to logout-all |
+| Administrative/global key compromise | Revoke sessions affected by the compromised key/version; require fresh authentication |
+| Business membership or Outlet access change | Does not revoke global User session by default; current tenant authorization must take effect on the next relevant request under F0.1.1/F14-A10 |
+
+Revocation is effective immediately after the authoritative transaction commits. The next authorization decision must reject the revoked session. A cache or replica that cannot meet this guarantee must not be used as the authority for sensitive operations.
+
+**Owner trade-off:** Shorter lifetimes reduce exposure but increase sign-in friction and provider/database traffic. The proposed 15-minute / 7-day idle / 30-day absolute profile balances ordinary POS/business use with bounded credential exposure. Production values still require load, threat and usability validation; validation cannot silently change the approved policy.
+
+### 27.18 AUTH-10 — authoritative account lifecycle and security-hold contract (PROPOSED; OWNER APPROVAL PENDING)
+
+**Recommended authority model**
+- F0.1.3 User.is_active remains the sole core enabled/disabled boolean. No second boolean such as is_suspended, is_closed or is_blocked may compete with it.
+- A User-bound AccountLifecycle record carries lifecycle state and transition history; its state must be transactionally consistent with User.is_active.
+- A separate User-bound SecurityHold record carries investigation/recovery restrictions. A hold is an additional deny condition, not a substitute User status and not an alternate way to activate/deactivate the account.
+- Effective authentication eligibility is the conjunction: User.is_active=true, lifecycle state ACTIVE, verified email present, no active security hold, valid credentials and all required step-up completed.
+- Effective tenant access additionally requires current Business, BusinessMembership, Outlet and permission checks. A globally active User or valid session never overrides tenant state.
+
+**State model and invariants**
+| Lifecycle state | User.is_active | Login/session issuance | Self-reactivation |
+|---|---:|---|---|
+| PENDING_VERIFICATION | false | Denied | Verification flow only |
+| ACTIVE | true | Eligible subject to authentication and risk policy | Not applicable |
+| DEACTIVATED | false | Denied; all sessions revoked | Guarded process may be available |
+| CLOSURE_REQUESTED | false | Denied immediately; sessions/challenges revoked | Request may be withdrawn only before CLOSED, through guarded recovery |
+| CLOSED | false | Denied | Not permitted |
+| ERASURE_PENDING | false | Denied | Not permitted |
+| ERASURE_COMPLETED | false | Denied | Not permitted |
+
+A SecurityHold may coexist with any lifecycle state. An active hold blocks login, refresh and sensitive tenant access regardless of lifecycle state. A hold is not automatically cleared by a timer, successful password entry, account reactivation or closure request.
+
+**Transition contract**
+- PENDING_VERIFICATION → ACTIVE only after verified email and required registration checks.
+- ACTIVE → DEACTIVATED through authenticated self-service with recent password reauthentication and email OTP; a controlled authorized platform workflow may also deactivate.
+- ACTIVE or DEACTIVATED → CLOSURE_REQUESTED only through authenticated/recovery-proven request and ownership/retention prechecks. CLOSURE_REQUESTED disables login and revokes sessions immediately.
+- DEACTIVATED → ACTIVE only through the defined reactivation proof and checks.
+- CLOSURE_REQUESTED → DEACTIVATED only when the request is withdrawn before CLOSED and guarded reactivation succeeds.
+- CLOSURE_REQUESTED → CLOSED only after ownership, legal/retention, outstanding financial/operational and audit checks pass.
+- CLOSED → ERASURE_PENDING → ERASURE_COMPLETED only through a separately authorized retention/erasure workflow. No automatic hard-delete or cascade.
+- CLOSED and ERASURE_COMPLETED are terminal for self-service. Any exceptional correction requires separately approved platform/legal workflow, not a public reactivation endpoint.
+- Every transition records previous/new state, actor, authority, reason code, timestamp, correlation ID and relevant evidence reference; no secret or unnecessary personal data is copied into the event.
+- Last-active-Owner invariant from F0.1.3 is checked in the same transaction before any transition that could remove or disable an Owner. Ownership transfer must complete first.
+
+**SecurityHold contract**
+- Logical attributes: hold_id, user_id, state (ACTIVE/RELEASED), reason_code, scope, opened_at, opened_by_actor_type/id, review_due_at, released_at, released_by_actor_type/id, release_reason_code, evidence_reference, correlation_id and audit linkage.
+- Actor types and authorization are controlled by F0.1.8 platform-support design. Tenant Owner/Admin cannot silently clear a platform security hold.
+- Reason codes are controlled and non-free-text by default; sensitive investigation notes/evidence are held in a restricted system, not ordinary account profile fields.
+- A review deadline creates an overdue review alert; it never auto-releases the hold.
+- Opening a hold revokes sessions, remembered-device markers and active auth/recovery challenges. Release is explicit, authorized, audited and followed by fresh authentication; no session is automatically restored.
+- Hold creation/release must be atomic with effective auth-state checks. If hold authority cannot be read, login/refresh/sensitive access fails closed.
+
+**Closure and erasure boundary**
+- Closure preserves business, billing, payment, tax, audit and membership history according to approved retention rules. User account closure does not delete a Business or transfer ownership automatically.
+- Erasure/pseudonymization is a separate approved workflow after legal/contractual retention assessment; no blanket cascade and no automatic identifier release.
+- Legal hold blocks destructive erasure steps until released by authorized authority.
+- Retention periods and legal bases are not invented in F0.1.4; they remain a documented legal/compliance gate and F0.1.7 retention implementation dependency.
+
+### 27.19 AUTH-13 — MFA, passkeys and OAuth scope (PROPOSED; OWNER APPROVAL PENDING)
+
+**MVP inclusion**
+- Password + verified email is the primary login flow.
+- Email OTP is used for new/untrusted device, elevated-risk login and explicitly classified sensitive actions; it is not an unconditional second factor on every routine trusted-device login.
+- Email OTP is also used for signup verification, password recovery and verified-email change as specified elsewhere in this design.
+- No social OAuth, passkey/WebAuthn, TOTP authenticator app, SMS OTP, WhatsApp OTP, backup codes or passwordless login is exposed in the MVP.
+- No unreviewed OAuth callback, provider credential, account-linking or identity-merging endpoint may be added as an implementation convenience.
+
+**Future extension boundary**
+- Passkeys/WebAuthn may be evaluated as phishing-resistant authentication in a later checkpoint, including credential registration/removal, attestation policy, lost-device recovery and fallback.
+- TOTP or another independent factor requires seed protection, enrollment confirmation, recovery codes, replay prevention, clock drift policy, factor removal and recovery design before approval.
+- OAuth requires provider allowlisting, state and PKCE, exact redirect URI allowlisting, nonce where applicable, verified provider identity mapping, account-linking proof, unlinking/recovery and provider outage handling. OAuth identity must never bypass mandatory verified-email account rules without an explicit owner-approved policy.
+- Adding a factor does not change F0.1.3 global identifier uniqueness or create tenant authorization.
+- Any future factor/channel is a new design change with its own threat model, API contracts, recovery, abuse limits, audit events and regression cases. It is not enabled merely because an extension interface exists.
+
+**Trade-off:** Deferring OAuth/passkeys/TOTP reduces MVP implementation and recovery complexity, but offers fewer login choices and no independent authenticator-app factor. Email-first remains the explicit MVP boundary.
+
+### 27.20 AUTH-15 — security notification contract (PROPOSED; OWNER APPROVAL PENDING)
+
+**Channel and destination**
+- Email is the only authentication/security-notification channel in MVP, sent only to the User's current verified email.
+- For verified-email change, send a security notice to both the old verified email and the newly verified email after successful atomic claim. A pending candidate must not become the notification destination for unrelated account events.
+- SMS and WhatsApp security notifications are not enabled in MVP.
+- Notification delivery is asynchronous through the F0.1.7 outbox/event contract. Security state transitions never wait for email provider availability and are never rolled back because delivery failed.
+
+**Event catalogue**
+| Event | Recipient/timing | Required content |
+|---|---|---|
+| Successful login on new/untrusted device | Current verified email, after session creation | Login alert, approximate time and coarse client label; safe account-security guidance |
+| High-risk login blocked | Current verified email where safe and not attacker-controlled | Generic blocked-attempt alert; no internal risk signals |
+| Password reset/change completed | Current verified email, after commit | Confirmation and recovery guidance |
+| Verified-email change completed | Old and new verified email, after commit | Change confirmation; if unexpected, direct user to controlled recovery |
+| Logout-all or remote session revocation | Current verified email, after commit | Security action confirmation |
+| Account deactivation/closure request/state change | Current verified email, subject to safe delivery and lifecycle rules | State/action confirmation and allowed next step |
+| Security hold opened/released | Current verified email only when disclosure is safe and policy permits | Generic restriction/release notice; never reveal investigation details |
+| Repeated recovery/challenge abuse | Current verified email only where it does not aid an attacker | Generic security alert and safe guidance |
+
+**Message safety**
+- Never include password, OTP, access/refresh credential, recovery token, full reset URL, secret, internal reason/evidence, complete IP address, full device fingerprint or tenant data.
+- Do not reveal whether an arbitrary submitted email belongs to an account in public API responses or outbound messages.
+- Email templates must not contain a clickable action that performs a sensitive state transition without fresh authentication and purpose-bound proof.
+- Include event time, action summary, coarse device/location only when privacy-approved, and a route to the authenticated security/session page.
+- Notification preferences cannot disable mandatory critical security notices in MVP. Preference management and legally required communication controls are a separate reviewed design.
+- Provider failure, bounce or delay is recorded and retried by F0.1.7 delivery policy; it does not reverse the security event. Repeated permanent failure creates an operational alert without exposing secrets.
+
+### 27.21 AUTH-16 — security event, audit and retention contract (PROPOSED; OWNER APPROVAL PENDING)
+
+**Event design boundary**
+- F0.1.4 defines event semantics and minimum fields. F0.1.7 defines durable audit storage, outbox/inbox, idempotency, delivery retries and transactional persistence. F0.1.4 must not invent a second competing audit/outbox implementation.
+- Security-relevant state changes must commit with an audit/outbox event in the same database transaction where the underlying state is changed. External email/provider calls occur after commit.
+- Security events are append-oriented. Corrections are represented by a compensating/correction event; historical event rows are not silently edited or deleted through application APIs.
+- Audit access is restricted and separately monitored. Tenant users cannot read platform-wide security events; platform access follows F0.1.8 purpose-bound authorization.
+
+**Minimum event envelope**
+event_id, event_type, schema_version, occurred_at_utc, actor_type, actor_id (nullable for anonymous), subject_user_id (nullable), session_id (nullable), credential_family_id (nullable), outcome (SUCCESS/DENIED/FAILED/CHALLENGE_REQUIRED), reason_code (controlled), source_channel, correlation_id, request_id, coarse client metadata, privacy-minimized network metadata, and evidence/reference identifiers where needed. Field-level optionality and exact persistence model are finalized in F0.1.7.
+
+**Required event catalogue**
+- Signup started, email challenge issued/verified/expired/failed.
+- Login succeeded/failed, step-up required/succeeded/failed, suspicious login blocked.
+- Password set/changed/reset requested/reset completed.
+- Refresh succeeded/failed/replay detected; session created/revoked/expired; logout/logout-all.
+- Remembered-device marker issued/rotated/revoked/replay detected.
+- Email change requested/verified/completed/expired/conflicted.
+- Reactivation requested/approved/denied/completed; deactivation; closure requested/cancelled/completed; erasure state transitions.
+- Security hold opened/review overdue/released.
+- Notification queued/delivered/failed/permanently failed, without message secrets.
+- Rate limit/throttle triggered and abuse-control dependency unavailable.
+- Authentication policy/configuration or signing/HMAC key version changed, without recording secret key material.
+
+**Never record**
+Passwords, password hashes in event payloads, OTP values/digests, raw access/refresh credentials, reset/recovery tokens, cookie values, Authorization headers, secret keys, full request bodies, or unnecessary sensitive profile data. Hashes/digests used for credential verification are not copied into audit events.
+
+**Retention and privacy**
+- Retention is purpose-based and separated for security events, operational logs, session metadata, notification delivery metadata and legal-hold evidence.
+- Do not set a numeric retention period in this checkpoint without legal/compliance approval. The owner-approved retention schedule must identify purpose, data category, retention trigger, duration, deletion/pseudonymization method, legal-hold behavior, backup expiry and access authority.
+- IP/network metadata is minimized and time-bounded; do not retain full IP or detailed user-agent indefinitely by default.
+- Security events needed to preserve financial/business history are not automatically erased with a User profile; pseudonymization and identifier reservation require approved legal basis and F0.1.3/F0.1.7 reconciliation.
+- Backup deletion is not represented as immediate merely because a primary record was erased. Backup lifecycle and restore-time suppression/revocation rules must be specified before production.
+- Access/export/erasure requests involving audit records are handled through the approved retention/legal workflow, not direct User deletion.
+
+### 27.22 AUTH-17 — user-visible session and device management (PROPOSED; OWNER APPROVAL PENDING)
+
+**Session inventory**
+- Authenticated User may list only their own active and recently revoked sessions. Query parameters cannot select another User.
+- Each entry exposes session identifier, current-session flag, created time, last activity time, expiry, coarse client/device label, authentication/step-up time and approximate location only if approved.
+- Never expose raw credentials, credential digests, refresh-family internals, risk scores, security-hold notes, internal IP intelligence or another User's sessions.
+- Current session is clearly identified. User can revoke any other session and use logout-all to revoke all sessions including the current one.
+- Revocation is immediate after commit and idempotent. A revoked session cannot be reactivated; a new login creates a new session.
+- Session inventory pagination is bounded; default ordering is most recently active first. Recently revoked entries may be retained for a limited, approved display window; exact retention follows AUTH-16.
+
+**Device metadata and trust**
+- Device marker is a random opaque revocable convenience/risk signal as already specified in §27.9; it is not an authentication factor, session credential or identity proof.
+- Store coarse user-agent family/platform and a user-editable label if needed. Do not use canvas/audio/font fingerprinting, persistent cross-site identifiers or invasive fingerprinting.
+- IP-derived location must be explicitly labelled approximate and omitted if confidence is low. Raw IP access is restricted to security operations and subject to AUTH-16 retention.
+- A remembered device never bypasses password authentication. It may suppress only the new-device OTP branch when marker is valid and no elevated-risk trigger exists. Sensitive-action step-up remains required regardless of remembered status.
+- Password reset/change, email change, logout-all, security hold, deactivation, closure and suspected compromise revoke device markers.
+
+**Proposed API/UI contract**
+- GET /auth/sessions returns the caller's bounded session inventory.
+- DELETE /auth/sessions/{session_id} revokes one caller-owned session.
+- POST /auth/logout-all revokes all sessions and device markers.
+- GET /auth/devices returns caller-owned remembered-device metadata only; raw marker is never returned.
+- DELETE /auth/devices/{device_id} revokes one marker.
+- Cross-user, nonexistent and already-revoked IDs use safe, non-enumerating response semantics.
+- Session and device lists are security settings, not tenant-scoped resources. Business switching does not change ownership of a global User session.
+
+**Trade-off:** A visible inventory and remote revocation improve account control and incident response, but expose limited metadata and require reliable session-state reads. Coarse metadata, strict ownership checks and short display retention minimize privacy cost.
+
+### 27.23 remaining-design regression scenarios (PROPOSED; NOT EXECUTED)
+
+The following scenarios extend AUTH-R01–R30. They are design acceptance cases, not evidence of implemented or passing tests.
+
+| Test ID | Decision area | Scenario | Expected assertion |
+|---|---|---|---|
+| AUTH-R31 | AUTH-08 | Access secret presented to refresh endpoint | Rejected by credential-purpose separation |
+| AUTH-R32 | AUTH-08 | Refresh secret presented to application API | Rejected; no application access |
+| AUTH-R33 | AUTH-08 | Raw credential appears in logs/traces/errors | Redaction test detects no secret leakage |
+| AUTH-R34 | AUTH-08 | Two concurrent refresh requests use same token | Exactly one rotation succeeds; no forked successor |
+| AUTH-R35 | AUTH-08 | Consumed refresh token replayed | Session family revoked; security event emitted |
+| AUTH-R36 | AUTH-08 | Database unavailable during refresh | Fail closed; no cached acceptance |
+| AUTH-R37 | AUTH-08 | Refresh transaction rolls back | Prior token remains valid; no partial successor |
+| AUTH-R38 | AUTH-09 | Access credential at exact expiry boundary | Rejected at expires_at |
+| AUTH-R39 | AUTH-09 | Refresh at idle-expiry boundary | Rejected at/after idle expiry |
+| AUTH-R40 | AUTH-09 | Refresh repeatedly before absolute expiry | Absolute expiry never extends |
+| AUTH-R41 | AUTH-09 | Password reset with multiple active sessions | All sessions and device markers revoked |
+| AUTH-R42 | AUTH-09 | Revocation cache/replica is stale | Sensitive operation rejects stale session |
+| AUTH-R43 | AUTH-10 | Lifecycle state and User.is_active disagree | Transaction rejected or auth fails closed; invariant violation alerted |
+| AUTH-R44 | AUTH-10 | Security hold coexists with ACTIVE lifecycle | Login/refresh denied while hold active |
+| AUTH-R45 | AUTH-10 | Hold review deadline passes | Hold remains active; overdue review event/alert emitted |
+| AUTH-R46 | AUTH-10 | Closure requested by last active Owner | Request blocked until ownership invariant is satisfied |
+| AUTH-R47 | AUTH-10 | Closed User attempts self-reactivation | Denied; controlled exceptional workflow only |
+| AUTH-R48 | AUTH-13 | OAuth/passkey/TOTP endpoint attempted in MVP | No such authentication path is enabled |
+| AUTH-R49 | AUTH-13 | Future OAuth identity uses unverified email | Cannot bypass verified-email account eligibility |
+| AUTH-R50 | AUTH-15 | Email notification provider unavailable after password reset | Password reset remains committed; delivery retry/event recorded |
+| AUTH-R51 | AUTH-15 | Notification template rendering | No OTP, token, password, reset secret or internal risk details |
+| AUTH-R52 | AUTH-15 | Email change completes | Old and new verified destinations notified after commit |
+| AUTH-R53 | AUTH-16 | Authentication state mutation commits | Required audit/outbox event commits atomically |
+| AUTH-R54 | AUTH-16 | Audit event correction requested | Append compensating event; original event remains immutable |
+| AUTH-R55 | AUTH-16 | User erasure request with legal hold | Destructive erasure blocked; hold and decision audited |
+| AUTH-R56 | AUTH-16 | Backup restored after session revocation | Restore process cannot reactivate revoked credentials |
+| AUTH-R57 | AUTH-17 | User requests another User's session ID | No metadata disclosure; safe denied/not-found response |
+| AUTH-R58 | AUTH-17 | User revokes current/other session | Correct session(s) revoked immediately and idempotently |
+| AUTH-R59 | AUTH-17 | User revokes one remembered device | Marker rejected on next use; other sessions unaffected unless policy escalates |
+| AUTH-R60 | AUTH-17 | Low-confidence IP geolocation | Approximate location omitted rather than guessed |
+
+### 27.24 consolidated remaining-design decision register
+
+| Decision | Recommended owner decision | Reason / trade-off | Status |
+|---|---|---|---|
+| AUTH-08 | Approve opaque random access/refresh credentials with server-side authoritative sessions, keyed digests, atomic refresh rotation and family revocation on confirmed replay | Strong revocation and clear session authority; adds per-request state lookup and DB availability dependency | Proposed — approval pending |
+| AUTH-09 | Approve 15-minute access, 7-day refresh idle, 30-day absolute lifetime; rotate on every successful refresh; immediate post-commit revocation matrix | Bounded credential exposure and predictable expiry; more frequent reauthentication and operational load | Proposed — approval pending |
+| AUTH-10 | Approve User.is_active as sole core enabled boolean plus separate AccountLifecycle and SecurityHold records with explicit transitions and fail-closed checks | Avoids competing flags and preserves F0.1.3; requires transactionally maintained lifecycle invariants | Proposed — approval pending |
+| AUTH-13 | Approve email/password + risk-based email OTP only for MVP; defer OAuth, passkeys, TOTP, SMS, WhatsApp and passwordless login | Keeps MVP recoverable and aligned with approved email-only channel; fewer sign-in options | Proposed — approval pending |
+| AUTH-15 | Approve mandatory security email notifications to verified email for listed critical events; async delivery; no secrets; provider failure never reverses security action | User awareness without coupling security transaction to provider uptime | Proposed — approval pending |
+| AUTH-16 | Approve event envelope/catalogue and append-oriented semantics in F0.1.4; F0.1.7 owns durable audit/outbox implementation; legal/compliance approves numeric retention periods | Avoids duplicate infrastructure and invented legal retention durations | Proposed — approval pending |
+| AUTH-17 | Approve user-owned session/device inventory, remote revocation, coarse metadata, approximate location only when reliable, no invasive fingerprinting | Improves user control while minimizing privacy footprint | Proposed — approval pending |
+
+**Owner decision rule:** The owner may approve all seven recommendations together, amend individual rows, or defer a row with a named dependency and explicit consequence. Silence or approval of F0.1.4 scope is not approval of these proposed policy values.
+
+**F0.1.4 status after this design preparation:** Remaining design sections are now documented as proposed contracts. They are not owner-approved yet. The next gate is explicit owner review of AUTH-08/09/10/13/15/16/17, then reconcile any amendments, perform a fresh consolidated audit of the complete F0.1.4 document against F0.1.1–F0.1.3 and project truth, and obtain explicit F0.1.4 closure. F0.1.5 must not begin before that gate.
+
+**Implementation remains unauthorized:** No code, SQL/DDL, migrations, API implementation, provider setup, UI, test execution, deployment, merge or branch promotion is authorized by this design preparation.
