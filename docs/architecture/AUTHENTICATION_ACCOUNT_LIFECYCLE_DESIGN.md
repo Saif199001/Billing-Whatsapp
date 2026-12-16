@@ -2,7 +2,7 @@
 
 **Project:** Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.4  
-**Status:** SEVEN REMAINING DESIGN DECISIONS OWNER-APPROVED — FRESH CONSOLIDATED AUDIT PASSED — FINAL OWNER CLOSURE PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Status:** APPROVED / CLOSED — OWNER CLOSURE APPROVAL RECEIVED 2026-12-16 — IMPLEMENTATION NOT AUTHORIZED  
 **Version:** 0.4  
 **Design branch:** `design/f0-1-4-auth-account-lifecycle`  
 **Baseline commit:** `f1143fe83d585841f4871a8b467e501653b9948c`  
@@ -36,7 +36,7 @@ All tables and fields below are logical design contracts, not approved DDL or mi
 - **Recommendation:** proposed default for owner review; not yet locked.
 - **Inherited constraint:** already approved in F0.1.1–F0.1.3 and cannot be weakened here.
 - **Deferred:** intentionally assigned to another design checkpoint or later product phase.
-- **Owner decision required:** must be explicitly approved or amended before F0.1.4 closure.
+- **Owner decision required:** a decision explicitly requested from the owner before a checkpoint can close; all F0.1.4 decision items have now been resolved and approved.
 
 ---
 
@@ -830,11 +830,13 @@ F0.1.4 may be marked **Approved / Closed** only when:
 
 ## 25. Current status and exact next action
 
-**Current status:** Scope and AUTH-01–AUTH-18 decision areas approved on 2026-12-16. This version contains a consolidated architecture and recommendations for all decision areas. The recommended choices are **pending explicit owner approval**. Consolidated design audit and remediation are still required.
+**Final status:** F0.1.4 Authentication & Account Lifecycle Design is **APPROVED / CLOSED**. All AUTH-01–AUTH-18 decision areas have owner-approved dispositions; the seven remaining decisions AUTH-08/09/10/13/15/16/17 were approved without amendment on 2026-12-16. The fresh consolidated audit in §27.25 passed with zero open findings. The owner explicitly approved formal closure on 2026-12-16.
 
-**Next action:** Owner reviews the consolidated recommendations and approves/amends AUTH-01–AUTH-18. After that, perform a consolidated design audit, close findings, update the Master Index and request final F0.1.4 design closure approval.
+**Closure boundary:** This is design-checkpoint closure only. It does not authorize implementation, test execution, provider setup, database changes, merge or branch promotion. AUTH-T001–T160 and AUTH-R01–R60 remain proposed regression scenarios, not executed tests.
 
-**Implementation authorization:** NOT GRANTED. No code, SQL, DDL, migration, database change, provider setup, API, UI, deployment or merge is authorized.
+**Next design checkpoint:** F0.1.5 — RBAC and Authorization Matrix may begin as design work under the project-wide design-first workflow. F0.1.4 remains a binding authentication contract for dependent checkpoints.
+
+**Implementation authorization:** NOT GRANTED. No code, SQL, DDL, migration, database change, provider setup, API implementation, UI, test execution, deployment, merge or branch promotion is authorized.
 
 
 
@@ -1643,6 +1645,25 @@ Both findings were corrected in the authentication design document before this a
 
 AUTH-T001–T160 and AUTH-R01–R60 remain proposed regression scenarios only; they have not been executed. This audit pass does not constitute implementation readiness testing or project-wide implementation authorization.
 
-**Next gate:** Request explicit owner approval to close F0.1.4. Until that approval is received, F0.1.4 remains open, F0.1.5 must not start, and implementation remains unauthorized.
+**Audit disposition:** Owner formally approved F0.1.4 closure on 2026-12-16. Closure is recorded in §27.26. F0.1.5 may proceed as design-only work; the project-wide implementation gate remains closed.
+
+
+### 27.26 formal F0.1.4 checkpoint closure record — APPROVED / CLOSED (2026-12-16)
+
+**Owner decision:** On 2026-12-16, the owner explicitly approved: “F0.1.4 — Authentication & Account Lifecycle Design ko formally CLOSE karte hai”. This is the formal closure authorization for this design checkpoint.
+
+**Closure evidence**
+- AUTH-01–AUTH-18 have explicit owner-approved dispositions, including all seven remaining decisions AUTH-08/09/10/13/15/16/17.
+- Fresh consolidated audit §27.25 passed with F14-A13 and F14-A14 resolved and zero open Critical, High, Medium or Low findings.
+- F0.1.1, F0.1.2, F0.1.3, Blueprint v1.0 and Market Truth v1.0 consistency checks passed.
+- All design contracts, deferred dependencies and cross-module boundaries are documented.
+- AUTH-T001–T160 and AUTH-R01–R60 are proposed scenarios only; none are represented as executed tests.
+- Authentication document and Project Design Master Index were updated using the latest fetched blob SHAs and re-fetched for verification.
+
+**Checkpoint disposition:** <badge color="success">APPROVED / CLOSED</badge> F0.1.4 is formally closed as a design checkpoint. Its approved contracts are binding inputs to dependent design checkpoints.
+
+**Authorized next activity:** F0.1.5 RBAC and Authorization Matrix design preparation may begin. This is not implementation authorization.
+
+**Project-wide implementation gate:** <badge color="warning">NOT AUTHORIZED</badge> No code, SQL/DDL, migrations, database changes, APIs, services, UI, provider setup, test execution, deployment, merge or branch promotion is authorized. A separate explicit project-wide implementation authorization remains mandatory after all project designs and cross-module contracts are complete and approved.
 
 **Implementation remains unauthorized:** No code, SQL/DDL, migrations, API implementation, provider setup, UI, test execution, deployment, merge or branch promotion is authorized by this design preparation.
