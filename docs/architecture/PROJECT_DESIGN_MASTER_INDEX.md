@@ -70,7 +70,7 @@ The table is a working inventory derived from the locked Blueprint, Market Truth
 | F0.1.1 | Multi-tenant security, isolation and scalability | **Approved / Closed** | Foundation baseline |
 | F0.1.2 | Database architecture | **Approved / Closed** | F0.1.1 |
 | F0.1.3 | Core identity, Business, Membership, Outlet, Role/Permission catalogue and OutletAccess schema | **Approved / Closed** | F0.1.1 + F0.1.2; 196 design scenarios documented |
-| F0.1.4 | [Authentication & Account Lifecycle](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md) | **Design candidate complete — consolidated owner decision review pending** | Scope and AUTH-01–AUTH-18 areas approved on 2026-12-16; recommendations documented, not yet decision-approved; branch: `design/f0-1-4-auth-account-lifecycle`; implementation not authorized |
+| F0.1.4 | [Authentication & Account Lifecycle](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md) | **Remediation Pending — consolidated design audit not passed** | Audit 2026-12-16: 0 Critical, 4 High, 7 Medium, 1 Low findings; AUTH-01–AUTH-18 recommendations remain owner-review items; branch: `design/f0-1-4-auth-account-lifecycle`; implementation not authorized |
 | F0.1.5 | RBAC and authorization matrix: role-permission mapping, permission catalogue, business/outlet action matrix, object-level authorization | **Not Started** | Five centrally managed roles and catalogue constraints from F0.1.3 |
 | F0.1.6 | Invitation, membership lifecycle and ownership transfer: invite/accept/expiry, activation, suspension/revocation, transfer | **Not Started** | Depends on F0.1.3, F0.1.4 and F0.1.5; A09/A10/A11 contracts already constrain design |
 | F0.1.7 | Audit, idempotency, outbox/inbox and reliable event processing | **Not Started** | Required by F0.1.1–F0.1.3; audit schema explicitly deferred from F0.1.3 |
@@ -156,9 +156,9 @@ Closing an individual design checkpoint does not satisfy this gate.
 
 ## 9. Exact handover / next action
 
-**Last completed action:** F0.1.3 final consolidated closure audit passed with correction; owner approved closure on 2026-12-16. F0.1.4 scope and AUTH-01–AUTH-18 decision areas were approved on 2026-12-16. A complete design candidate was added to [AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md), covering recommended authentication architecture, all 18 decisions, registration/verification, password and OTP policy, sessions, recovery, identifier changes, account lifecycle, API contracts, security events, threats, concurrency, cross-module dependencies and 160 proposed regression scenarios.
+**Last completed action:** F0.1.4 consolidated design audit was performed against F0.1.1, F0.1.2, F0.1.3, Blueprint v1.0 and Market Truth v1.0. Findings were recorded in Section 26 of [AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md): 0 Critical, 4 High, 7 Medium and 1 Low. The principal issues include login with an unverified submitted identifier, phone-login versus email-only OTP/recovery inconsistency, incomplete closure/erasure policy and underspecified security-hold lifecycle. No code or tests were run.
 
-**Next action:** Owner reviews and approves/amends the consolidated AUTH-01–AUTH-18 recommendations. Then conduct a consolidated design audit, remediate findings, verify both documents and request final F0.1.4 design closure approval. No implementation, SQL, migrations, APIs, UI, provider setup or deployment. The overall checkpoint inventory and sequence remain provisional until dependency review and owner approval.
+**Next action:** Prepare one consolidated design-remediation package for F14-A01–F14-A12. Resolve the identifier verification/channel policy, account closure/identifier retention and security-hold lifecycle; complete the remaining medium/low corrections and regression traceability. Then repeat the consolidated design audit. No implementation, SQL, migrations, APIs, UI, provider setup or deployment. The overall checkpoint inventory and sequence remain provisional until dependency review and owner approval.
 
 **Current branch for this handover record:** `design/f0-1-4-auth-account-lifecycle`.
 
