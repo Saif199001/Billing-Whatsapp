@@ -118,7 +118,7 @@ Authentication establishes *who the caller is*. It does not establish which Busi
 - **Session authority:** creates, rotates, lists and revokes sessions.
 - **Account lifecycle coordinator:** applies account-state transitions and their session/membership effects.
 - **Security event publisher:** emits the event contract later persisted through F0.1.7.
-- **Delivery adapter:** abstracts email/SMS/other providers; provider-specific integration is not selected here.
+- **Delivery adapter:** provider-neutral logical boundary; email delivery is the only enabled authentication channel in MVP. SMS/other channels are future extensions and are not active fallbacks.
 
 No provider, package or new dependency is selected by this design candidate.
 
@@ -152,7 +152,7 @@ Rationale:
 | AUTH-09 Session lifetime | Proposed access 15 minutes; refresh idle 7 days and absolute 30 days; rotate on use; revoke family on replay; logout current and logout-all supported. | Longer refresh reduces re-login but increases stolen-token exposure. | Approval required |
 | AUTH-10 Account lifecycle | User core `is_active` remains authoritative enabled/disabled gate; separate account security state records may represent pending verification, recovery hold or security lock. No duplicate competing active flag. | Adding many permanent User states complicates F0.1.3 schema and downstream modules. | Approval required |
 | AUTH-11 Recovery | Verified-email challenge + password reset; no phone/SMS/WhatsApp fallback in MVP; all-channel loss requires separately approved high-assurance support recovery. | No knowledge-question or informal operator bypass. | Owner-approved |
-| AUTH-12 Identifier changes | Pending candidate record; prove control of new destination; notify old verified destination; atomically claim after verification; old value remains active until commit. Revoke sessions or require re-authentication after change. | Immediate replacement risks lockout and identifier hijack. | Approval required |
+| AUTH-12 Identifier changes | Email change only in MVP: pending candidate, verify new email, notify old email, atomically claim, preserve old email on failure, revoke sessions/device markers. Phone remains optional unverified contact data; phone verification/change-auth flow deferred. | Immediate replacement risks lockout and identifier hijack. | Owner-approved design direction |
 | AUTH-13 MFA/passkeys/OAuth | MVP: password + email step-up; no OAuth, passkeys or TOTP in initial scope. Design extension points only. | OAuth adds account-linking and provider outage risks; passkeys require recovery support. | Approval required |
 | AUTH-14 Abuse controls | Layered action-specific throttling, generic public responses, progressive delays and no permanent account lockout from unauthenticated attempts. | Exact deployment thresholds require threat/traffic validation before production. | Remediation design documented |
 | AUTH-15 Security notifications | Notify verified destination on new login/device, password reset/change, identifier change, session revocation and account-state change; never include secrets. | Too many notifications create fatigue; event severity policy needed. | Approval required |
@@ -476,21 +476,24 @@ Provide a controlled session-revocation/recovery path. Revoke sessions, invalida
 
 ### 13.1 Change sequence
 
-1. Authenticated User requests change and completes recent re-authentication.
-2. Candidate identifier is canonicalized and checked for current availability.
-3. Candidate is stored separately as pending; existing identifier remains unchanged and usable.
-4. Verification challenge is sent to the candidate destination.
-5. On valid proof, the system atomically claims the candidate under global uniqueness constraints and updates the User's verified identifier state.
-6. Notify the old verified destination and new destination.
-7. Revoke sessions or require fresh authentication after the change (recommendation: revoke all sessions except an explicitly re-established current flow).
-8. Expired/failed/conflicting candidate is discarded; old identifier remains unchanged.
+1. Authenticated User requests an email change and completes recent password reauthentication.
+2. Candidate email is canonicalized and checked for global availability.
+3. Candidate email is stored separately as pending; the existing verified email remains unchanged and usable.
+4. An email OTP is sent only to the candidate email.
+5. On valid proof, the system atomically claims the candidate under global uniqueness constraints and updates the User's verified email.
+6. Notify the old verified email and new email.
+7. Revoke all active sessions and remembered-device markers; the User must log in again with the new email.
+8. Expired/failed/conflicting candidate is discarded; old email remains unchanged.
+
+Phone is optional contact data only in MVP. A phone value may be stored as unverified contact data subject to E.164 normalization and global uniqueness, but F0.1.4 does not provide phone-verification challenges, SMS delivery or phone-based authentication. A phone contact update never replaces or weakens the verified-email login requirement.
 
 ### 13.2 Edge cases
 
-- Candidate already belongs to another User: fail without account merge or disclosure.
-- Two Users claim same candidate concurrently: database uniqueness authority chooses one; loser retains old identifier.
-- User loses old destination while change is pending: candidate proof alone is not enough to bypass any additional risk policy; high-risk cases go to recovery.
+- Candidate email already belongs to another User: fail without account merge or disclosure.
+- Two Users claim the same candidate email concurrently: database uniqueness authority chooses one; loser retains old verified email.
+- User loses access to the old email while a change is pending: candidate proof alone does not bypass risk policy; use the separately approved recovery process.
 - A User must retain a verified email to remain MVP login-eligible; removing the only verified email is prohibited until a replacement email is verified and atomically claimed.
+- Phone contact updates do not verify phone ownership and cannot be used for login/recovery/step-up in MVP.
 - Email/phone reassignment is never automatic on account closure or inactivity; identifier release requires an explicit retention/release policy and owner approval.
 
 ---
@@ -542,8 +545,9 @@ All routes are versioned under `/api/v1/auth/`. Exact HTTP methods and path nami
 | `POST /password/forgot` | Public | Start generic recovery response |
 | `POST /password/reset` | Recovery challenge-bound | Set new password; revoke sessions |
 | `POST /password/change` | Authenticated + recent auth | Change password; revoke other/all sessions |
-| `POST /identifiers/change` | Authenticated + recent auth | Start pending identifier change |
-| `POST /identifiers/verify-change` | Challenge-bound | Verify candidate and atomically claim |
+| `POST /identifiers/change` | Authenticated + recent password reauthentication | Start pending email change only |
+| `POST /identifiers/verify-change` | Email challenge-bound | Verify candidate email and atomically claim |
+| Phone contact update | Separate profile contract in F0.2 | Optional unverified contact-data update only; no phone verification or authentication effect in F0.1.4 MVP |
 | `GET /me` | Authenticated | Return minimal global profile and verification state; no Business role authority |
 | `POST /account/deactivate` | Authenticated + recent auth + email OTP | Request controlled self-deactivation |
 | `POST /account/reactivation-request` | Public / controlled | Begin controlled reactivation; generic response |
@@ -595,7 +599,7 @@ The following logical records are recommended. Physical schema, columns, indexes
 | SecurityHold | Independent authentication restriction | User-bound; authorized actor/reason/review/release history; active hold blocks login/session and tenant access; no auto-release on expiry |
 | IdentifierReservation | Optional retention-safe identifier reservation after approved erasure | Canonical identifier protected against reuse where policy requires; no automatic release; physical design and legal basis require separate review |
 | Credential | Password credential material | One current credential per User in MVP; encoded Argon2id hash only; no plaintext; credential version/change timestamps |
-| IdentifierVerification | Verification state for email/phone | User + identifier + verified timestamp; cannot bypass global unique claim |
+| IdentifierVerification | Verification state for identifiers | MVP email verification is required for login; phone verification challenge lifecycle is deferred; cannot bypass global unique claim |
 | PendingIdentifierChange | Candidate identifier transition | Separate candidate; one controlled pending change per identifier type/User; atomic claim; old value preserved |
 | AuthChallenge | OTP/reset/step-up challenge | Purpose/destination/User/flow bound; digest only; expiry/attempt count/state; single-use |
 | AuthSession | Server-side session and token family | User-bound; hashed secrets; expiry/rotation/revocation; no Business authorization authority |
