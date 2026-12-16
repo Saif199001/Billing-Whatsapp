@@ -2,258 +2,824 @@
 
 **Project:** Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.4  
-**Status:** DRAFT — INVENTORY AUDIT COMPLETE — OWNER SCOPE REVIEW REQUIRED — IMPLEMENTATION NOT AUTHORIZED  
-**Version:** 0.1  
+**Status:** COMPLETE DESIGN CANDIDATE — CONSOLIDATED OWNER DECISION REVIEW REQUIRED — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 0.2  
 **Design branch:** `design/f0-1-4-auth-account-lifecycle`  
 **Baseline commit:** `f1143fe83d585841f4871a8b467e501653b9948c`  
-**Created:** 2026-12-16
+**Scope approval:** Owner approved proposed scope and AUTH-01–AUTH-18 decision areas on 2026-12-16.  
+**Decision approval:** The recommendations in this version are proposals until the owner explicitly approves them.  
+**Last updated:** 2026-12-16
 
 ---
 
-## 1. Purpose
+## 1. Purpose and design boundary
 
-Define the platform-wide identity authentication and global account lifecycle for the global `accounts_user` principal established in F0.1.3.
+Define a secure, provider-independent authentication and global account lifecycle for the global `accounts_user` principal established in F0.1.3.
 
-This checkpoint must produce an owner-approved, secure and testable design for:
-- account registration and initial identity verification;
-- authentication identifiers and credential lifecycle;
-- login, logout and authenticated session lifecycle;
-- email/phone OTP challenge lifecycle and abuse controls;
-- password reset and account recovery;
-- verified identifier changes and account contact maintenance;
-- account activation, suspension, deactivation and reactivation boundaries;
-- session/device visibility and revocation;
-- security events, audit requirements and operational failure behavior.
+This design covers registration, identifier verification, primary credentials, login and step-up, challenge/OTP lifecycle, sessions, logout/revocation, recovery, identifier changes, account states, abuse controls, security notifications, device/session visibility, API contracts and integration boundaries.
 
-This document is currently an inventory and scope proposal. It does not silently decide authentication methods or credential policies. Each decision requiring product/security trade-offs must be proposed, reviewed and explicitly approved by the owner before the design is marked complete.
-
-## 2. Authorization boundary
+### 1.1 Authorization boundary
 
 This is a design-only checkpoint. It does not authorize:
-- Django authentication implementation or custom User manager/model code;
-- serializers, views, APIs, services, middleware or UI;
+- Django authentication implementation, custom User manager/model code or application code;
+- serializers, views, APIs, services, middleware, frontend or POS UI;
 - password hashing configuration in runtime code;
-- OTP delivery/provider integration;
+- OTP delivery/provider integration, provider account setup or credentials;
 - session/token issuance or revocation code;
-- SQL, DDL, migrations, triggers or database changes;
-- production secrets, email/SMS/WhatsApp credentials or provider setup;
-- RLS activation, deployment, or merging into `main`.
+- SQL, DDL, migrations, triggers, indexes or database changes;
+- production secrets, deployment, RLS activation, merge or branch promotion.
 
-Tests and scenarios in this document are design requirements until actually implemented and executed in a separately authorized implementation phase.
+All tables and fields below are logical design contracts, not approved DDL or migration instructions. All test cases are proposed scenarios, not executed tests. Implementation remains prohibited until the separate project-wide implementation authorization gate is satisfied.
 
-## 3. Repository inventory audit
+### 1.2 Decision notation
 
-**Audited ref:** `design/f0-1-3-core-database-schema`  
-**Audited baseline commit:** `f1143fe83d585841f4871a8b467e501653b9948c`
+- **Recommendation:** proposed default for owner review; not yet locked.
+- **Inherited constraint:** already approved in F0.1.1–F0.1.3 and cannot be weakened here.
+- **Deferred:** intentionally assigned to another design checkpoint or later product phase.
+- **Owner decision required:** must be explicitly approved or amended before F0.1.4 closure.
 
-### 3.1 Repository findings
+---
 
-The recursive repository tree at the audited commit contains 13 entries:
-- `README.md`;
-- `backend/.env.example`;
-- `backend/requirements.txt`;
-- `docs/BLUEPRINT.md`;
-- `docs/MARKET_TRUTH.md`;
-- F0.1.1, F0.1.2 and F0.1.3 architecture documents;
-- `docs/architecture/PROJECT_DESIGN_MASTER_INDEX.md`;
-- root/backend/docs directory entries.
+## 2. Repository and baseline audit
 
-No authentication application source, credential/session/OTP model, auth API, account recovery implementation, auth test suite or auth-specific design document exists in this audited tree. The backend dependency file lists Django, Django REST Framework, psycopg and python-dotenv only. The environment example contains Django and database settings plus WhatsApp placeholders; it contains no authentication-provider credentials or auth-specific configuration. This is an inventory observation, not a recommendation to add any particular dependency or provider.
+The repository inventory was audited at baseline commit `f1143fe83d585841f4871a8b467e501653b9948c`. The audited tree contained the README, backend environment/dependency files, Blueprint, Market Truth and foundation architecture documents. It contained no authentication application source, credential/session/OTP model, auth API implementation, recovery implementation or auth-specific test suite. The backend dependency list contained Django, Django REST Framework, psycopg and python-dotenv only. The environment example contained no authentication-provider credentials.
 
-### 3.2 Existing relevant documents
+This is a historical inventory observation, not a prescription to add a dependency or provider. The design remains technology-independent where practical and assumes the existing Django/DRF/PostgreSQL platform baseline only as a future implementation context.
 
-| Source | Existing contract relevant to F0.1.4 |
-|---|---|
-| `docs/architecture/CORE_DATABASE_SCHEMA_DESIGN.md` | Global `accounts_user`; nullable email and phone; at least one verified identifier required before authenticated use; globally unique canonical email and E.164 phone; unverified values reserve identifiers; no plaintext password/OTP/recovery token/provider secrets in profile fields; User `is_active`; memberships and business access remain separate. |
-| `docs/architecture/DATABASE_ARCHITECTURE_DESIGN.md` | User is global; exact authentication identifier, verification and recovery policy deferred to authentication checkpoint; membership and role are separate from global identity. |
-| `docs/architecture/MULTI_TENANT_SECURITY_ISOLATION_SCALABILITY.md` | Authenticate first, resolve requested Business, validate active membership, authorize operation, create request-scoped tenant context; client-supplied Business ID is never tenant authority; token/session context cannot replace current membership validation. |
-| `docs/BLUEPRINT.md` | Versioned API boundary includes `/api/v1/auth/`; authenticated APIs, role-based and object-level authorization, tenant isolation and secure secrets are required. |
-| `docs/architecture/PROJECT_DESIGN_MASTER_INDEX.md` | F0.1.4 is the next proposed design checkpoint; project-wide implementation gate remains closed until all module designs are approved. |
+Relevant source contracts:
+- F0.1.1: global identity; authenticate first; resolve Business; validate active membership; authorize; establish request-scoped tenant context. Client-supplied Business ID is not authority.
+- F0.1.2: Neon PostgreSQL, shared application schema, UUID identifiers, UTC timestamptz persistence, explicit business timezone, short transactions and secret separation.
+- F0.1.3: global User, identifier uniqueness/verification, immutable identity rules, membership/Owner invariants and account deactivation preservation.
+- Blueprint: versioned `/api/v1/auth/` API boundary, offline-first POS, provider isolation, transaction integrity and auditability.
 
-### 3.3 Locked F0.1.3 constraints — must not be weakened
+---
 
-1. `accounts_user` is a global identity and has no `business_id`.
-2. User fields include `display_name`, nullable `email`, nullable `phone_e164`, `is_active`, `created_at`, `updated_at`.
+## 3. Inherited F0.1.3 constraints — immutable in this checkpoint
+
+1. `accounts_user` is a global identity; it has no `business_id`.
+2. Core User profile fields are `display_name`, nullable `email`, nullable `phone_e164`, `is_active`, `created_at`, `updated_at`.
 3. At least one of email or phone must be verified before the account is eligible for authenticated use.
-4. Non-NULL email and phone are globally unique. Email is canonical trimmed/case-folded; phone is normalized E.164. Database unique indexes are the final concurrency-safe uniqueness authority.
-5. Unverified identifiers also reserve their values; inactive accounts retain identifiers.
-6. An identifier change must use a pending candidate and successful verification before atomically claiming the new identifier; the existing identifier remains in place if verification/conflict fails.
-7. WhatsApp contact number is not automatically the same as verified login phone.
-8. Passwords, OTPs, recovery tokens and provider secrets must not be stored in ordinary User profile fields.
+4. Non-NULL email and phone are globally unique. Email canonicalization is trimmed/case-folded; phone is normalized E.164. Database unique indexes remain the final concurrency-safe uniqueness authority.
+5. Unverified identifiers reserve their values; inactive accounts retain identifiers.
+6. Identifier change uses a separate pending candidate; verification precedes atomic claim. The existing identifier remains in place on conflict/failure.
+7. WhatsApp contact is not automatically a verified login phone.
+8. Passwords, OTPs, recovery tokens and provider secrets do not belong in ordinary User profile fields.
 9. Global authentication alone grants no Business access.
-10. BusinessMembership, Business and User activity must be checked for tenant operations. Membership suspension/revocation must not be bypassed by stale role claims or long-lived session/token state.
-11. A user may have multiple BusinessMembership rows, with distinct business-specific roles.
-12. Preserve account and membership history; account deactivation must not delete memberships or business data.
+10. Current User, Business and BusinessMembership activity must be checked for tenant operations. Stale token role claims cannot bypass membership suspension/revocation.
+11. A User may hold multiple BusinessMembership rows and different roles per Business.
+12. Account deactivation does not delete memberships or business data.
+13. F0.1.3 last-active-Owner, membership, outlet-access and immutable identity constraints remain binding.
+14. CORE-11 platform support access remains separate, purpose-bound, time-bounded and audited; no implicit support bypass is introduced.
 
-Any proposal that appears to conflict with these contracts must be raised as an explicit architecture change request, not quietly folded into F0.1.4.
+Any contradiction requires a formal architecture change request and owner approval; it must not be silently introduced in F0.1.4.
 
-## 4. Proposed F0.1.4 scope
+---
 
-### 4.1 In scope
+## 4. Recommended architecture
 
-**A. Authentication identity policy**
-- Supported login identifiers and identifier selection rules.
-- Canonicalization and matching behavior.
-- Verification requirement and behavior when one or both identifiers exist.
-- Login identifier discovery and account-enumeration protections.
+### 4.1 Trust boundaries
 
-**B. Registration and initial verification**
-- Signup eligibility and required profile fields.
-- Initial credential establishment.
-- Email and/or phone verification challenge.
-- Pending/unverified account behavior.
-- Duplicate identifier and concurrent signup behavior.
-- Expired, invalid, replayed and superseded verification challenges.
+The proposed flow is:
 
-**C. Credential lifecycle**
-- Password creation, change and reset policy if password authentication is selected.
-- Password storage/hash algorithm policy and upgrade strategy.
-- Password policy, compromised-password considerations and rate limiting.
-- Credential change notifications and active-session consequences.
+```
+Unauthenticated client
+   |
+   | registration / login / recovery / challenge
+   v
+Authentication API boundary
+   |
+   +--> Global User identity lookup
+   +--> Credential verification
+   +--> Purpose-bound challenge service
+   +--> Session lifecycle service
+   +--> Security event contract
+   |
+   v
+Authenticated global User principal
+   |
+   | separately select Business context
+   v
+Membership + Business + Outlet validation
+   |
+   v
+RBAC / object authorization (F0.1.5)
+   |
+   v
+Tenant-scoped domain operation
+```
 
-**D. Authentication and session lifecycle**
-- Login flow and authentication factor sequence.
-- Session/token model and access/refresh lifetimes if token-based.
-- Logout, logout-all and session revocation.
-- Concurrent sessions, session inventory and device metadata.
-- Session expiry, rotation, replay, theft and revocation behavior.
-- Business switching and context isolation.
+Authentication establishes *who the caller is*. It does not establish which Business or Outlet they may access, nor what actions they may perform.
 
-**E. OTP/challenge lifecycle**
-- Purpose-specific challenge types (verification, login step-up, recovery, identifier change).
-- Delivery channel eligibility and fallback.
-- Challenge generation, entropy, storage, expiry, attempt count, resend cooldown and invalidation.
-- Replay prevention, brute-force resistance, abuse throttling and delivery failure behavior.
-- Challenge binding to user, purpose, destination and initiating flow.
+### 4.2 Proposed components (logical boundaries, not app/module mandates)
 
-**F. Account lifecycle**
-- Meaning of `User.is_active` and who may change it.
-- Account suspension/deactivation/reactivation and resulting login/session behavior.
-- User-initiated closure/deletion request boundary versus legal/retention obligations.
-- Lost-access, compromised-account and recovery flows.
-- Identifier changes and contact verification.
-- Account state consistency with BusinessMembership and last-active-Owner invariants.
+- **Identity registry:** resolves the global User and canonical identifiers.
+- **Credential authority:** verifies password credentials and credential status.
+- **Challenge authority:** creates, delivers through an adapter, verifies and consumes purpose-bound challenges.
+- **Session authority:** creates, rotates, lists and revokes sessions.
+- **Account lifecycle coordinator:** applies account-state transitions and their session/membership effects.
+- **Security event publisher:** emits the event contract later persisted through F0.1.7.
+- **Delivery adapter:** abstracts email/SMS/other providers; provider-specific integration is not selected here.
 
-**G. Security, audit and operations**
-- Authentication/security event catalogue.
-- Actor, timestamp, request/correlation, IP/device and outcome metadata requirements, with data minimization.
-- Secret handling and rotation boundaries.
-- Rate limits, lockout/risk controls, anti-enumeration and abuse response.
-- Monitoring, alerts, recovery, provider outage and support procedures.
+No provider, package or new dependency is selected by this design candidate.
 
-### 4.2 Out of scope / owned by other checkpoints
+### 4.3 Recommended MVP authentication posture
 
-- BusinessMembership invitation, acceptance token, expiry and invitation delivery workflow: F0.1.6 (proposed).
-- Detailed role-to-permission mapping and action-level RBAC: F0.1.5 (proposed).
-- Business/Outlet authorization matrix and domain object permissions: F0.1.5 and domain checkpoints.
-- Detailed audit event storage schema, transactional outbox/inbox and idempotency infrastructure: F0.1.7 (proposed); F0.1.4 must specify required auth event contracts and depend on the shared design.
-- Platform support/impersonation workflow: dedicated platform operations design; CORE-11 boundary remains binding.
-- Registered offline POS device credential lifecycle and sync authentication: offline/device design checkpoint; F0.1.4 must define the boundary with human-user authentication.
-- Customer identity, customer phone matching, customer consent and WhatsApp marketing identity: customer/consent checkpoint. A customer phone number is not a login identity by implication.
-- Full API endpoint implementation, frontend screens and provider-specific integration code.
+**Recommendation:** verified email or verified phone may identify an account; password is the primary factor; email OTP is the initial step-up/recovery channel. Require OTP at registration verification and for high-risk events or a new/untrusted device, not on every routine login. Add optional TOTP/passkeys later after operational readiness; do not make WhatsApp OTP a login dependency in MVP.
 
-## 5. Required design outputs
+Rationale:
+- A password avoids dependence on message delivery for every routine POS login.
+- Email OTP provides a second proof for registration and sensitive/high-risk actions without equating a WhatsApp customer number to login identity.
+- Requiring OTP on every login can interrupt busy cafe operations and create provider-outage lockouts, especially on shared POS terminals.
+- Risk-based step-up must not become a hidden or untestable bypass; triggers and fallback are explicit below.
+- This is a proposed balance, not an approved owner decision.
 
-F0.1.4 cannot be closed until it contains:
-1. Approved authentication architecture and trust boundaries.
-2. Account registration and verification state machine.
-3. Login/authentication state machine, including all selected factors.
-4. Credential lifecycle and password/secret storage policy where applicable.
-5. OTP/challenge data contract and complete lifecycle rules.
-6. Session/token architecture, rotation, expiry and revocation rules.
-7. Account state machine and effects on memberships, sessions and data.
-8. Identifier-change and account-recovery state machines.
-9. Abuse prevention, rate limiting, enumeration and threat model.
-10. Security event/audit contract and integration with F0.1.7.
-11. API contract inventory for the `/api/v1/auth/` boundary, including request/response semantics and error behavior (design only).
-12. Tenant-context integration contract: authentication proves global identity only; active membership and permissions are revalidated for each tenant operation.
-13. Concurrency, atomicity, retry and failure-mode rules.
-14. Cohesive security regression scenario matrix, including negative, abuse, replay, concurrency and cross-tenant cases.
-15. Dependency and integration review, consolidated audit, remediation and explicit owner approval.
+**Alternative:** password + email OTP on every login provides stronger routine step-up but increases friction, email dependency and support burden. Passwordless OTP is simpler for some users but makes account security and availability dependent on delivery-channel control. Passkey-first is deferred because recovery and device support need a separate maturity plan.
 
-## 6. Initial architecture boundaries
+---
 
-These are inherited constraints, not final decisions about the authentication mechanism:
+## 5. AUTH-01–AUTH-18 consolidated decision recommendations
 
-- Global User is the principal; no per-Business duplicate login accounts.
-- Authentication and authorization are distinct. A valid login does not imply a BusinessMembership or permission.
-- The server resolves the authenticated User; it does not accept a client-supplied user identity as proof.
-- Business context is separately selected and validated against current active membership and Business state.
-- Role, outlet scope and permission claims must not become stale authorization authority.
-- Verification challenges, credentials, session secrets and recovery secrets must never be stored in plaintext.
-- Authentication flows must be resilient to duplicate/concurrent requests and external delivery retries.
-- Account recovery must not allow a weaker channel to bypass the stronger credential/verification policy.
-- Authentication must not treat a WhatsApp contact destination as verified login identity without the explicit verification policy.
-- No provider-specific dependency is selected by this inventory draft.
+| ID | Recommended MVP decision | Alternatives / trade-off | Owner status |
+|---|---|---|---|
+| AUTH-01 Login identifiers | Either verified email or verified E.164 phone can be used; one normalized identifier per login request. | Email-only/phone-only is simpler but excludes users; requiring both reduces reach. | Approval required |
+| AUTH-02 Primary factor | Password as primary factor; no passwordless login in MVP. | OTP-only increases delivery dependency; passkeys need recovery/device readiness. | Approval required |
+| AUTH-03 Signup verification | Require at least one verified identifier before account becomes login-eligible. Prefer email verification for initial MVP; phone verification can be supported where selected. | Both identifiers mandatory creates signup friction and excludes users lacking one channel. | Approval required |
+| AUTH-04 Login step-up | Password on every login; email OTP on new/untrusted device, risk escalation and sensitive security changes. | OTP every login is stronger but more disruptive; no step-up is lower assurance. | Approval required |
+| AUTH-05 OTP delivery | Provider-neutral delivery interface; email is initial channel. SMS is a future adapter. WhatsApp is not an authentication channel in MVP. | Multi-channel fallback adds cost and takeover surface; email-only creates email-provider dependency. | Approval required |
+| AUTH-06 OTP policy | 8-digit cryptographically random code; 5-minute validity; 5 verification attempts; resend cooldown 60 seconds; rolling limits by challenge, account, destination and IP. Store only keyed digest; single-use and purpose-bound. | Shorter validity increases delivery-expiry failures; higher attempts increase guessing risk. | Approval required |
+| AUTH-07 Password policy | Minimum 12 characters; allow long passphrases; maximum at least 128 characters; no arbitrary composition rules; breached/common-password screening; Argon2id password hashing with parameters benchmarked at deployment. | PBKDF2 is a fallback if operational/runtime constraints require it; bcrypt is not preferred for new design. | Approval required |
+| AUTH-08 Session model | Opaque random bearer credentials backed by server-side session records; store only token digests; short-lived access credential plus rotating refresh credential. | JWT reduces lookup dependency but complicates immediate revocation and stale authorization. | Approval required |
+| AUTH-09 Session lifetime | Proposed access 15 minutes; refresh idle 7 days and absolute 30 days; rotate on use; revoke family on replay; logout current and logout-all supported. | Longer refresh reduces re-login but increases stolen-token exposure. | Approval required |
+| AUTH-10 Account lifecycle | User core `is_active` remains authoritative enabled/disabled gate; separate account security state records may represent pending verification, recovery hold or security lock. No duplicate competing active flag. | Adding many permanent User states complicates F0.1.3 schema and downstream modules. | Approval required |
+| AUTH-11 Recovery | Verified email challenge + password reset; invalidate other sessions after successful reset; if all verified channels lost, manual high-assurance support recovery is deferred to platform support design, with no weak knowledge-only fallback. | SMS/WhatsApp fallback expands takeover surface; support recovery requires auditable controls. | Approval required |
+| AUTH-12 Identifier changes | Pending candidate record; prove control of new destination; notify old verified destination; atomically claim after verification; old value remains active until commit. Revoke sessions or require re-authentication after change. | Immediate replacement risks lockout and identifier hijack. | Approval required |
+| AUTH-13 MFA/passkeys/OAuth | MVP: password + email step-up; no OAuth, passkeys or TOTP in initial scope. Design extension points only. | OAuth adds account-linking and provider outage risks; passkeys require recovery support. | Approval required |
+| AUTH-14 Abuse controls | Layered throttling, generic public responses, progressive delays/risk challenges, no permanent automatic account lockout from unauthenticated attempts. | Hard lockout permits denial-of-service; CAPTCHA alone is not sufficient. | Approval required |
+| AUTH-15 Security notifications | Notify verified destination on new login/device, password reset/change, identifier change, session revocation and account-state change; never include secrets. | Too many notifications create fatigue; event severity policy needed. | Approval required |
+| AUTH-16 Audit/retention | Emit structured security events with actor/subject/outcome/correlation/time and minimized network/device metadata; retention schedule finalized in F0.1.7/legal review. | Retaining raw IP/device data indefinitely conflicts with minimization. | Approval required |
+| AUTH-17 Device/session visibility | Session inventory with coarse device label, created/last-seen, approximate IP metadata and revocation; do not treat browser/device fingerprint as identity proof. Offline POS device credentials are separate. | Detailed fingerprinting is invasive and spoofable. | Approval required |
+| AUTH-18 Closure/deletion | Distinguish temporary suspension/deactivation from closure/erasure request; preserve business/financial records and memberships per retention obligations; closure blocked while User is last active Owner until ownership transfer. | Immediate hard delete breaks audit, ownership and financial integrity. | Approval required |
 
-## 7. Owner decisions required — not yet approved
+The owner may approve, amend or defer each recommendation. No row becomes locked solely because it appears in this table.
 
-The following decisions need explicit proposals and owner approval. Alternatives below are prompts for analysis, not recommendations or defaults.
+---
 
-| ID | Decision area | Questions that design must resolve |
+## 6. Identity and registration contract
+
+### 6.1 Identifier normalization
+
+- Email: trim surrounding whitespace; canonical comparison uses case-folded form consistent with F0.1.3. Preserve a display form separately if required by product.
+- Phone: parse and normalize to E.164 before lookup or claim. Do not infer country code from arbitrary ambiguous input; registration UI/API must collect or establish country context explicitly.
+- Reject malformed identifiers before challenge creation.
+- Never use display name, Business name, WhatsApp contact or client-provided User ID as authentication proof.
+- A login request accepts exactly one identifier field (email or phone), not both, to avoid ambiguous lookup behavior.
+
+### 6.2 Signup flow
+
+Recommended sequence:
+1. Client submits display name, one login identifier, and password.
+2. Server canonicalizes identifier and validates password policy.
+3. Server checks identifier availability without disclosing another account's existence.
+4. Server creates a pending identity/account record and a purpose-bound verification challenge in one controlled transaction boundary.
+5. Challenge delivery is queued through the provider-neutral delivery boundary; response does not reveal provider secrets.
+6. User submits the challenge.
+7. Server verifies expiry, purpose, destination, attempt budget and single-use status; atomically consumes challenge and marks that identifier verified.
+8. Account becomes eligible for login only when at least one identifier is verified and User is active.
+9. User receives a generic success response and a security notification where appropriate.
+
+Duplicate signup and race handling:
+- Unique database constraints are final authority.
+- Concurrent claims may produce one winner only.
+- Losing request receives a generic response; never overwrite or merge accounts automatically.
+- A retry must not create multiple active challenges or multiple User identities for the same canonical identifier.
+- Unverified identifiers continue to reserve their values per F0.1.3. Expired verification does not silently release the identifier. Any release policy requires a separate owner-approved lifecycle rule.
+
+### 6.3 Pending registration state
+
+The design must distinguish:
+- identity/account record exists;
+- identifier is verified;
+- account is active and login-eligible.
+
+The User core schema remains the F0.1.3 contract. Verification and pending registration metadata belong in a separate logical verification record, not new ad hoc User profile secrets.
+
+A pending/unverified account cannot obtain a normal authenticated session or access Business resources. A narrowly scoped verification challenge is not an authenticated application session.
+
+### 6.4 Enumeration resistance
+
+Signup, login, resend and recovery responses must not reveal whether an email/phone is registered, active, pending, suspended or associated with a Business. Public response wording and broadly comparable processing behavior should be consistent. Internal audit events may record the actual outcome under restricted access.
+
+---
+
+## 7. Password and credential lifecycle
+
+### 7.1 Password policy recommendation
+
+- Minimum 12 characters; support passphrases and spaces.
+- Maximum length at least 128 characters; reject unreasonable payload sizes safely.
+- Do not impose arbitrary upper/lowercase/digit/symbol composition rules.
+- Block known-compromised/common passwords using a privacy-preserving screening method where operationally available.
+- Do not silently trim or normalize passwords.
+- Password change requires current password or a recent step-up challenge.
+- Password reset uses a single-use, short-lived recovery challenge and does not reveal account existence.
+- Passwords are never logged, emailed, returned in API responses or stored reversibly.
+
+### 7.2 Hashing
+
+**Recommendation:** Argon2id for new password hashes, with memory/time/parallelism parameters benchmarked on the actual deployment class and reviewed periodically. Use a vetted maintained implementation; do not design a custom password hashing function. Store algorithm/version/parameters with the encoded hash so parameters can be upgraded after successful authentication.
+
+If runtime constraints prevent Argon2id, any alternative requires explicit security review and owner approval. Hashing parameters are deployment configuration, not hard-coded assumptions in this design.
+
+### 7.3 Credential events
+
+Password creation, change, reset, failed verification and suspected compromise produce security events. Raw passwords, hashes, reset secrets and OTPs must never appear in event payloads or logs.
+
+After password reset/change:
+- revoke all other active sessions; current session behavior must be explicit (recommended: revoke all and require fresh login);
+- invalidate outstanding password-reset challenges;
+- notify verified destinations;
+- do not modify BusinessMembership or Business ownership automatically.
+
+---
+
+## 8. OTP and challenge lifecycle
+
+### 8.1 Purpose taxonomy
+
+Every challenge is bound to exactly one purpose:
+- `SIGNUP_VERIFY_EMAIL`
+- `SIGNUP_VERIFY_PHONE` (only if phone verification is enabled)
+- `LOGIN_STEP_UP`
+- `PASSWORD_RESET`
+- `IDENTIFIER_CHANGE_NEW_DESTINATION`
+- `SENSITIVE_ACTION_REAUTH` (only where another module explicitly requires it)
+
+A challenge for one purpose cannot satisfy another purpose. A challenge is bound to a User where known, destination, flow/session context where relevant, creation time, expiry and attempt budget.
+
+### 8.2 Proposed security parameters
+
+| Parameter | Proposed value |
+|---|---:|
+| Code | 8 decimal digits, generated by a cryptographically secure random generator |
+| Validity | 5 minutes |
+| Verification attempts | 5 maximum per challenge |
+| Resend cooldown | 60 seconds |
+| Active challenge | At most one current challenge per User + purpose + destination |
+| Resend policy | Supersede prior challenge; old code immediately invalid |
+| Single use | Atomic consume on successful verification |
+| Storage | Keyed HMAC/digest with server-held secret; never plaintext |
+| Transport | TLS only; code excluded from URL/query string and logs |
+
+Limits must also apply across rolling windows by account, destination, IP/network signal and provider route. Proposed starting caps for deployment tuning: no more than 5 challenge sends per destination per 15 minutes and 10 per 24 hours; no more than 10 verification failures per account per 15 minutes before progressive delay/risk escalation. These are proposed values, not operationally validated limits.
+
+### 8.3 Challenge state machine
+
+```
+CREATED → DISPATCH_PENDING → SENT
+   |              |            |
+   |              |            +→ VERIFIED (terminal)
+   |              +→ DELIVERY_FAILED
+   +→ EXPIRED
+
+SENT → SUPERSEDED (resend/new flow)
+SENT → LOCKED (attempt budget exhausted)
+SENT → EXPIRED
+```
+
+- Delivery failure does not mark the destination verified.
+- Provider delivery acknowledgement is not proof of user possession.
+- Verification must check the challenge record and atomically mark it consumed.
+- Replayed, expired, superseded, locked or wrong-purpose codes fail.
+- Repeated requests must not extend expiry indefinitely.
+- Provider callbacks must be authenticated and correlated; callbacks cannot directly verify a user without user-submitted proof.
+
+### 8.4 Delivery outage
+
+- Do not weaken verification or step-up because a provider is unavailable.
+- Return a generic retryable response without exposing provider internals.
+- Apply bounded retries through the future delivery/outbox design; avoid duplicate sends.
+- Provide an alternate channel only if the User has already verified/registered it and the flow policy explicitly permits it.
+- Recovery when all verified channels are inaccessible follows AUTH-11, not an improvised support bypass.
+
+---
+
+## 9. Login and step-up state machine
+
+### 9.1 Routine login
+
+1. Accept one canonical email or E.164 phone plus password.
+2. Resolve global User without revealing existence.
+3. Verify password using the stored hash parameters.
+4. Confirm User is active and at least one login identifier is verified.
+5. Evaluate risk and device trust signals.
+6. If no step-up required, create a session and return credentials.
+7. If step-up required, create a short-lived, purpose-bound challenge; do not issue a full application session until completed.
+8. On successful step-up, create the session and emit login/session events.
+
+### 9.2 Step-up triggers (recommended)
+
+Require email OTP step-up for:
+- first login from a newly observed device/browser profile;
+- suspicious login pattern or elevated risk signal;
+- password reset completion when the flow requires a new proof;
+- sensitive credential/identifier changes;
+- explicit security policy requiring recent authentication.
+
+Do not treat a remembered device as proof by itself. Remembered-device state is a convenience/risk signal only, revocable and time-bounded.
+
+### 9.3 Login states
+
+```
+ANONYMOUS
+   |
+   v
+PRIMARY_CREDENTIAL_CHECK
+   | failure → generic failure + throttling
+   | success
+   v
+ACCOUNT_ELIGIBILITY_CHECK
+   | inactive/unverified → generic denial
+   | eligible
+   v
+RISK_EVALUATION
+   | step-up required → CHALLENGE_PENDING
+   | no step-up
+   v
+SESSION_ISSUED
+   |
+   +→ REFRESHED / REVOKED / EXPIRED
+```
+
+No Business ID or role supplied by the client is accepted as part of the authentication proof. Business selection occurs after authentication through a separately authorized flow.
+
+---
+
+## 10. Session architecture and lifecycle
+
+### 10.1 Recommended model
+
+Use opaque, cryptographically random bearer credentials with server-side session state. The client receives a short-lived access credential and a separate rotating refresh credential. Persist only keyed digests/hashes of credentials; raw secrets are returned once and never stored or logged.
+
+A session record is logically associated with:
+- session ID;
+- global User ID;
+- access-token digest and expiry;
+- refresh-token digest/family and expiry;
+- created, last-used, idle-expiry and absolute-expiry timestamps;
+- coarse device/client label and user-agent summary;
+- limited IP metadata or privacy-preserving representation;
+- revocation timestamp/reason;
+- authentication method and step-up timestamp;
+- risk/remembered-device metadata where justified.
+
+Exact schema, indexes and retention are deferred to implementation and F0.1.7 review.
+
+### 10.2 Proposed lifetimes
+
+- Access credential: 15 minutes.
+- Refresh idle expiry: 7 days.
+- Refresh absolute expiry: 30 days.
+- Refresh rotation: every successful refresh.
+- Refresh replay: revoke the entire token family and require fresh authentication.
+- Idle expiry: extend only on valid authenticated activity according to policy; absolute expiry never extends.
+- Device remembrance: separate revocable marker, proposed maximum 30 days, not an authorization credential.
+
+These are initial recommendations and must be load/security tested before production configuration.
+
+### 10.3 Revocation and authorization freshness
+
+- Logout revokes the current session.
+- Logout-all revokes every active session for the User.
+- Password reset/change, identifier change, account suspension/deactivation and suspected compromise revoke sessions according to the event matrix below.
+- User `is_active` is checked on authenticated requests.
+- Session validity does not grant Business access.
+- Every tenant operation validates current BusinessMembership, Business and relevant Outlet status and applies F0.1.5 permissions. Do not trust role/outlet claims embedded in a token.
+- Session cache, if later introduced, must have bounded staleness and reliable invalidation. It cannot weaken immediate security revocation requirements.
+- Session credentials are never accepted as proof of an offline POS device identity. Offline device credentials are a separate checkpoint.
+
+### 10.4 Business switching
+
+A User may belong to multiple Businesses. The authenticated session remains global. Each Business-scoped request must carry a selected Business context, which the server validates against current active membership and Business status. Outlet context is separately validated. Switching Business must not mint or mutate a User identity or silently inherit the previous Business's permissions.
+
+---
+
+## 11. Account lifecycle and security holds
+
+### 11.1 Recommended lifecycle semantics
+
+| State/condition | Meaning | Login behavior | Tenant behavior |
+|---|---|---|---|
+| Pending verification | User record exists but no verified identifier yet | No normal session | No access |
+| Active | User `is_active=true`, at least one verified identifier | Eligible for authentication | Still requires active membership/Business/Outlet and permission |
+| Suspended/deactivated | User `is_active=false` | Denied; sessions revoked | Denied for all tenant operations |
+| Security hold | Temporary authentication restriction for investigation/recovery; separate security state, not a competing User active flag | Denied or step-up/recovery only according to controlled policy | No tenant access until cleared |
+
+The User core `is_active` field remains the authoritative account enabled/disabled gate. Do not add an independent account status field that can contradict it without an explicit F0.1.3 change request.
+
+### 11.2 Who may change state
+
+- User may request self-deactivation/closure through authenticated, re-authenticated flow.
+- Platform security/operator action requires the separately designed platform support/admin workflow, purpose-bound and audited.
+- Business Owner/Admin cannot deactivate a global User account merely because their membership in one Business should end; they use membership lifecycle controls in F0.1.6.
+- Membership suspension/revocation is not global account suspension.
+- Reactivation requires an authorized, audited process and may require fresh credential verification.
+
+### 11.3 Effects
+
+On User deactivation/suspension:
+- deny new sessions;
+- revoke all active sessions and outstanding authentication challenges;
+- preserve User, membership, Business and financial history;
+- preserve the F0.1.3 last-active-Owner invariant; do not permit a transition that leaves an active Business without an active Owner;
+- record actor, reason category, timestamp and correlation in security/audit event contract.
+
+---
+
+## 12. Password recovery and lost-access handling
+
+### 12.1 Standard password reset
+
+1. User submits one identifier.
+2. API returns the same generic response whether or not the account exists.
+3. If eligible, server creates a purpose-bound reset challenge for an already verified destination.
+4. User proves possession of the verified destination.
+5. Server permits password replacement only after valid single-use challenge and any required risk checks.
+6. Reset challenge is atomically consumed; outstanding reset challenges are invalidated.
+7. All active sessions and refresh-token families are revoked.
+8. User is notified through verified destinations.
+
+No reset link/token may contain a raw User ID or long-lived reusable secret. If a link-based flow is selected in implementation, use a high-entropy single-use secret, hash at rest, strict expiry, HTTPS, no third-party referrers, and no secret logging.
+
+### 12.2 Loss of all verified identifiers
+
+MVP must not offer a weak fallback based on display name, Business name, date of birth, invoice details, publicly available data or knowledge questions.
+
+Recommended disposition:
+- User is directed to a controlled manual recovery process.
+- Manual recovery workflow and privileged support identity proof are deferred to F0.1.8.
+- Until that workflow is approved and available, no support agent may bypass verification or directly change credentials/identifiers.
+- Emergency access policy must be documented before production launch; it cannot be improvised.
+
+### 12.3 Suspected compromise
+
+Provide a controlled session-revocation/recovery path. Revoke sessions, invalidate challenges, require credential reset and notify verified channels. Preserve evidence with minimal sensitive metadata and escalate to the platform security workflow.
+
+---
+
+## 13. Verified identifier change
+
+### 13.1 Change sequence
+
+1. Authenticated User requests change and completes recent re-authentication.
+2. Candidate identifier is canonicalized and checked for current availability.
+3. Candidate is stored separately as pending; existing identifier remains unchanged and usable.
+4. Verification challenge is sent to the candidate destination.
+5. On valid proof, the system atomically claims the candidate under global uniqueness constraints and updates the User's verified identifier state.
+6. Notify the old verified destination and new destination.
+7. Revoke sessions or require fresh authentication after the change (recommendation: revoke all sessions except an explicitly re-established current flow).
+8. Expired/failed/conflicting candidate is discarded; old identifier remains unchanged.
+
+### 13.2 Edge cases
+
+- Candidate already belongs to another User: fail without account merge or disclosure.
+- Two Users claim same candidate concurrently: database uniqueness authority chooses one; loser retains old identifier.
+- User loses old destination while change is pending: candidate proof alone is not enough to bypass any additional risk policy; high-risk cases go to recovery.
+- A User must retain at least one verified identifier to remain login-eligible.
+- Email/phone reassignment is never automatic on account closure or inactivity; identifier release requires an explicit retention/release policy and owner approval.
+
+---
+
+## 14. Session/device inventory and notifications
+
+### 14.1 User-visible session inventory
+
+Expose active/recent sessions with:
+- coarse client/device label;
+- created and last-used timestamps;
+- approximate location derived from IP only if justified and clearly labeled as approximate;
+- current-session marker;
+- revocation action.
+
+Do not store or expose invasive browser fingerprinting by default. User-agent and IP metadata are security signals, not reliable identity proof.
+
+### 14.2 Notifications
+
+Recommended notification events:
+- new login or new device;
+- suspicious login/blocked attempt where useful;
+- password created/changed/reset;
+- identifier change requested/completed;
+- session revoked or logout-all;
+- account suspended/reactivated/closed;
+- repeated recovery or challenge abuse where safe to notify.
+
+Notifications must not include passwords, OTPs, refresh/access tokens, recovery secrets or unnecessary sensitive metadata. Delivery failure must not reverse a completed security action. F0.1.7 defines reliable event delivery and retry; provider templates/channels are separately designed.
+
+---
+
+## 15. AUTH API contract inventory (design only)
+
+All routes are versioned under `/api/v1/auth/`. Exact HTTP methods and path naming are proposed; final route naming can be normalized during API-wide conventions in F0.2 without changing semantics.
+
+| Proposed endpoint | Authentication | Purpose / contract |
 |---|---|---|
-| AUTH-01 | Login identifiers | Email only, phone only, either verified email/phone, or another explicit combination? How is account lookup ambiguity prevented? |
-| AUTH-02 | Primary authentication factor | Password-based, passkey-first, passwordless OTP, or staged/hybrid? What is the MVP baseline? |
-| AUTH-03 | Signup verification | Verify email, phone, either one, or both? How does this satisfy CORE-01's at-least-one-verified rule? |
-| AUTH-04 | Login step-up | Is OTP required on every login, on new/untrusted devices, based on risk, or not in MVP? Which channel(s) are permitted? |
-| AUTH-05 | OTP delivery | Email, SMS, WhatsApp, or provider abstraction with selected initial channel? What are fallback and outage rules? |
-| AUTH-06 | OTP security policy | Entropy/length, lifetime, attempt cap, resend cooldown, per-user/destination/IP throttles, replay and invalidation policy. |
-| AUTH-07 | Password policy | Minimum length, breached-password screening, rate limiting, reset/change requirements and hash algorithm/parameters. |
-| AUTH-08 | Session model | Server-side opaque sessions, JWT access/refresh, or another model? How are rotation, revocation and current-session inventory handled? |
-| AUTH-09 | Session lifetime | Access/session idle and absolute lifetime, refresh lifetime, remembered-device policy and logout-all semantics. |
-| AUTH-10 | Account lifecycle | Which states are needed beyond `is_active`? Who can suspend/reactivate, and what happens to active sessions and memberships? |
-| AUTH-11 | Recovery | What proof is required for password/account recovery? What happens if the user loses access to all verified identifiers? |
-| AUTH-12 | Identifier changes | Verification sequence, pending identifier storage, notification to old destination, race handling and session consequences. |
-| AUTH-13 | MFA / passkeys / OAuth | Which, if any, are in MVP versus explicitly deferred? If OAuth is considered, how are provider identities linked to the same global User? |
-| AUTH-14 | Abuse controls | Account enumeration, credential stuffing, brute force, suspicious activity, CAPTCHA/risk escalation and lockout denial-of-service trade-offs. |
-| AUTH-15 | Security notifications | Which events notify the user, which channels are trusted, and how are notification failures handled? |
-| AUTH-16 | Audit and retention | Which auth events are mandatory, what data is minimized, and what retention policy must be proposed with F0.1.7? |
-| AUTH-17 | Device/session visibility | What device/session metadata is stored, shown to the user, and revocable? How does this relate to offline POS registered devices? |
-| AUTH-18 | Account closure/deletion | Distinguish deactivate, suspend, close and legally required erasure; define effects on business ownership, memberships and financial records. |
+| `POST /register` | Public | Create pending identity and start verification; generic response |
+| `POST /verify` | Challenge-bound | Verify signup challenge; single-use |
+| `POST /resend-verification` | Public / flow-bound | Resend under strict cooldown and generic response |
+| `POST /login` | Public | Verify one identifier + password; either issue session or return step-up-required flow |
+| `POST /login/step-up` | Challenge-bound | Complete required OTP step-up and issue session |
+| `POST /refresh` | Refresh credential | Rotate refresh credential and issue new access credential |
+| `POST /logout` | Authenticated | Revoke current session |
+| `POST /logout-all` | Authenticated + recent auth | Revoke all sessions |
+| `GET /sessions` | Authenticated | List current User's sessions only |
+| `DELETE /sessions/{session_id}` | Authenticated + ownership check | Revoke one session |
+| `POST /password/forgot` | Public | Start generic recovery response |
+| `POST /password/reset` | Recovery challenge-bound | Set new password; revoke sessions |
+| `POST /password/change` | Authenticated + recent auth | Change password; revoke other/all sessions |
+| `POST /identifiers/change` | Authenticated + recent auth | Start pending identifier change |
+| `POST /identifiers/verify-change` | Challenge-bound | Verify candidate and atomically claim |
+| `GET /me` | Authenticated | Return minimal global profile and verification state; no Business role authority |
+| `POST /account/deactivate` | Authenticated + recent auth | Request controlled self-deactivation |
+| `POST /account/reactivation-request` | Public / controlled | Begin controlled reactivation; generic response |
 
-## 8. Initial risk and threat inventory
+### 15.1 Common request/response rules
 
-The full threat model must assess at least:
-- credential stuffing, password spraying and brute-force attempts;
-- OTP guessing, replay, interception, SIM swap, email compromise and resend abuse;
-- account enumeration through signup, login, reset and verification responses;
-- duplicate/concurrent identifier claims and race conditions;
-- session theft, refresh-token replay, fixation, leakage and incomplete logout;
-- stale access after User deactivation, membership suspension/revocation or Business closure;
-- recovery-channel takeover and insecure fallback;
-- cross-user identifier reassignment or account-linking mistakes;
-- insecure device remembrance and shared-device exposure;
-- provider outage, delayed/duplicate delivery and callback forgery;
-- secrets in logs, URLs, analytics, exception traces or source control;
-- support/admin access bypassing normal authentication boundaries.
+- JSON over HTTPS only.
+- Strict input validation, payload size limits and content-type checks.
+- Never accept `user_id`, `business_id`, role or outlet permissions as proof of identity.
+- Never return password hash, challenge digest, raw OTP, session digest, refresh token family internals or provider secrets.
+- Session credentials are returned only on successful login/refresh and never echoed.
+- Use stable machine-readable error codes and generic public descriptions.
+- Include a request/correlation ID in responses for support without disclosing internal account state.
+- Apply rate limits before expensive credential operations.
+- No secret in URL, query string, analytics or logs.
+- CSRF protection is required if browser cookies are used; bearer-token clients still require TLS, secure storage and origin/CORS controls. The exact cookie-vs-header transport must be resolved in F0.2 client/API conventions before implementation.
 
-For each threat, final design must record assets, attacker capability, preconditions, prevention, detection, response, recovery and test coverage.
+### 15.2 Proposed error taxonomy
 
-## 9. Initial acceptance criteria
+| Code | Meaning | Public behavior |
+|---|---|---|
+| `AUTH_INVALID_CREDENTIALS` | Identifier/password mismatch or unavailable account | Generic unauthorized |
+| `AUTH_VERIFICATION_REQUIRED` | Signup verification incomplete | Generic next-step response where safe |
+| `AUTH_STEP_UP_REQUIRED` | Additional challenge required | Return short-lived flow reference, not session |
+| `AUTH_CHALLENGE_INVALID` | Invalid/expired/replayed/wrong-purpose challenge | Generic challenge failure |
+| `AUTH_RATE_LIMITED` | Request throttled | Retry guidance without account disclosure |
+| `AUTH_SESSION_EXPIRED` | Access/session expired | Re-authenticate/refresh as permitted |
+| `AUTH_SESSION_REVOKED` | Session revoked | Re-authenticate |
+| `AUTH_ACCOUNT_UNAVAILABLE` | User inactive/security hold | Generic unauthorized |
+| `AUTH_IDENTIFIER_UNAVAILABLE` | Candidate identifier cannot be claimed | Generic conflict response |
+| `AUTH_RECOVERY_UNAVAILABLE` | No permitted recovery route | Generic support/recovery guidance |
+| `AUTH_VALIDATION_ERROR` | Malformed request | Field-level validation without identity disclosure |
 
-F0.1.4 may be marked design-approved only when:
-- every AUTH-01–AUTH-18 decision is approved or explicitly deferred with owner acceptance and a named future checkpoint;
-- the selected flows satisfy all F0.1.3 global identity, uniqueness, verification and immutability rules;
-- registration, verification, login, logout, recovery, identifier change and account lifecycle state machines are complete;
-- session/token trust, expiry, rotation and revocation behavior is unambiguous;
-- tenant membership and permission checks remain independent of global authentication;
-- account and membership lifecycle invariants are consistent, including last-active-Owner protection;
-- OTP and credential secret storage, expiry, replay prevention, throttling and concurrency behavior are specified;
-- anti-enumeration and account-takeover protections are documented;
-- auth audit event contracts and F0.1.7 dependencies are explicit;
-- provider and device boundaries are explicit;
-- API request/response and error contracts are documented without implementation;
-- security regression scenarios cover happy paths, negative paths, abuse, replay, race conditions and revocation;
-- consolidated design audit findings are resolved or explicitly owner-accepted;
-- final document and master index are updated and verified in GitHub;
-- explicit owner approval is recorded.
+HTTP status mapping and exact response envelopes are subject to F0.2 API-wide contract design. The semantic distinctions above must remain stable.
 
-No implementation is part of these acceptance criteria.
+---
 
-## 10. Current status and next action
+## 16. Logical data contracts (not schema/DDL)
 
-**Current status:** Inventory audit completed; scope and owner-decision register drafted. No authentication mechanism, credential policy, OTP provider, session strategy or MFA/OAuth choice has been approved in F0.1.4.
+The following logical records are recommended. Physical schema, columns, indexes, retention, foreign keys and migration order are not authorized here.
 
-**Next action:** Review and approve/amend the proposed F0.1.4 scope and decision areas. After scope approval, prepare consolidated design recommendations for AUTH-01–AUTH-18 with trade-offs, security consequences, dependencies and a proposed regression matrix. Do not implement.
+| Logical record | Purpose | Key invariants |
+|---|---|---|
+| User (F0.1.3) | Global identity/profile | No tenant ID; global canonical identifier uniqueness; at least one verified identifier before login eligibility |
+| Credential | Password credential material | One current credential per User in MVP; encoded Argon2id hash only; no plaintext; credential version/change timestamps |
+| IdentifierVerification | Verification state for email/phone | User + identifier + verified timestamp; cannot bypass global unique claim |
+| PendingIdentifierChange | Candidate identifier transition | Separate candidate; one controlled pending change per identifier type/User; atomic claim; old value preserved |
+| AuthChallenge | OTP/reset/step-up challenge | Purpose/destination/User/flow bound; digest only; expiry/attempt count/state; single-use |
+| AuthSession | Server-side session and token family | User-bound; hashed secrets; expiry/rotation/revocation; no Business authorization authority |
+| SecurityDevice | Optional remembered-device signal | User-bound, revocable, expiry; never a factor by itself |
+| SecurityEvent (contract; storage F0.1.7) | Auth/account security event | Structured, append-oriented, minimized metadata; correlation and actor/subject |
+| DeliveryAttempt (shared provider/outbox design) | Challenge notification delivery | Provider-independent outcome; no secret or OTP persisted in event/log |
 
-**Implementation authorization:** NOT GRANTED.
+### 16.1 Relationship and ownership
+
+- All authentication records are global User-owned records, not Business-owned tenant data.
+- User ID references the F0.1.3 global User.
+- No Business ID is required to authenticate.
+- Business context is added only after authentication and validated through current membership.
+- Session and challenge records cannot carry authoritative role/Outlet permission claims.
+- Security events may reference Business only when a genuine Business-scoped security event occurs; such reference does not grant tenant access.
+
+---
+
+## 17. Security event contract and F0.1.7 dependency
+
+F0.1.4 defines required event semantics; F0.1.7 defines shared event storage, outbox, idempotency and retention mechanics.
+
+### 17.1 Required event catalogue
+
+- `auth.registration.started`
+- `auth.identifier.verified`
+- `auth.login.succeeded`
+- `auth.login.failed`
+- `auth.step_up.required`
+- `auth.step_up.succeeded`
+- `auth.challenge.created`
+- `auth.challenge.delivery_failed`
+- `auth.challenge.failed`
+- `auth.challenge.consumed`
+- `auth.password.created`
+- `auth.password.changed`
+- `auth.password.reset`
+- `auth.identifier.change_requested`
+- `auth.identifier.changed`
+- `auth.session.created`
+- `auth.session.refreshed`
+- `auth.session.revoked`
+- `auth.session.replay_detected`
+- `auth.logout_all`
+- `account.deactivated`
+- `account.reactivated`
+- `account.security_hold`
+- `account.security_hold_cleared`
+
+### 17.2 Minimum event envelope
+
+- event ID and event type;
+- occurred-at UTC timestamp;
+- actor User ID when authenticated;
+- subject User ID;
+- outcome and reason category;
+- request/correlation ID;
+- session ID reference where applicable (never raw token);
+- coarse client/device reference;
+- minimized IP/network metadata where justified;
+- source channel (web/POS/API/support) without trusting client-supplied identity;
+- schema/version marker.
+
+Do not include password, OTP, token, recovery secret, full credential hash, provider API secret or unnecessary PII. F0.1.7 must define tamper-resistance, retention, access controls and transactional delivery guarantees.
+
+---
+
+## 18. Threat model and mitigations
+
+| Threat | Required controls | Detection / response |
+|---|---|---|
+| Credential stuffing/password spray | Per-account/IP/network throttling, breached-password blocklist, Argon2id, generic errors | Failed-login event patterns; progressive delay/risk escalation |
+| OTP brute force | 8-digit random code, attempt cap, keyed digest, short expiry, multi-dimensional throttles | Challenge failure thresholds; invalidate challenge |
+| OTP replay | Atomic single-use consume; purpose/destination binding; supersede on resend | Replay event; reject without state change |
+| Account enumeration | Generic responses and comparable processing paths for signup/login/recovery/resend | Monitor anomalous probing without exposing account state |
+| Email compromise | Step-up, notifications, session inventory, recovery protections | Alert on new device/identifier/password changes |
+| SIM swap | Do not use WhatsApp/SMS as default login/recovery factor in MVP | Escalate high-risk phone changes; future risk signals |
+| Session theft | Opaque random tokens, hash at rest, TLS, short access TTL, refresh rotation, replay detection | Revoke token family and notify |
+| Incomplete logout | Server-side revocation and User/session status checks | Test revocation across clients and caches |
+| Stale membership/role | Revalidate membership, Business and Outlet; F0.1.5 permissions per request | Deny immediately after state change |
+| Identifier race/reassignment | Pending candidate + DB uniqueness final authority + atomic claim | Conflict event; no automatic merge |
+| Provider outage/duplicate delivery | Provider abstraction, bounded retries, idempotent delivery contract | Delivery failure event; no weaker verification |
+| Forged provider callback | Authenticated callback/signature verification where provider supports it; correlate known delivery | Reject and audit invalid callback |
+| Log/analytics leakage | Redaction rules, secret-free event contracts, restricted access | Secret scanning and log review |
+| Support bypass | CORE-11 boundary; no direct support credential reset in this checkpoint | F0.1.8 privileged workflow and audit |
+| Account deactivation bypass | User active check and session revocation | Regression after every state transition |
+
+### 18.1 Risk acceptance
+
+No Critical or High risk may remain silently open at design closure. Medium/Low residual risks require documented owner acceptance or a named mitigation checkpoint. Provider-specific risks cannot be closed until the actual provider and deployment design are reviewed.
+
+---
+
+## 19. Concurrency, idempotency and failure rules
+
+1. Global identifier uniqueness is enforced by the F0.1.3 database constraints, not by pre-checks alone.
+2. Signup, identifier claim, verification consume and session refresh must use atomic state transitions.
+3. Concurrent OTP verification requests can consume a challenge only once.
+4. Concurrent refresh requests must not both successfully rotate the same refresh token; one wins, the other is rejected and replay policy is applied.
+5. Duplicate registration/resend/reset requests must be bounded and idempotent within a flow reference; they must not create unbounded active challenges.
+6. Provider delivery retries use a stable delivery/idempotency reference defined by F0.1.7.
+7. External delivery is not performed while holding a long database transaction. Persist intent/outbox state, commit, then dispatch.
+8. Provider success does not equal challenge verification.
+9. Failure to send notification must not roll back password reset, identifier claim or session revocation; delivery is retried/monitored separately.
+10. If session state cannot be checked safely, fail closed for protected operations; do not accept expired or unverifiable credentials.
+11. A database uniqueness conflict is a normal expected concurrency outcome and must not disclose the competing account.
+12. All time comparisons use UTC timestamps; business timezone does not affect credential expiry.
+
+---
+
+## 20. Privacy, retention and operational controls
+
+- Collect only security metadata needed to prevent abuse, investigate incidents and support user-visible session management.
+- Avoid full device fingerprinting and indefinite IP retention.
+- Separate authentication security logs from general application logs.
+- Redact authorization headers, cookies, passwords, OTPs, reset links and provider credentials at every logging boundary.
+- Restrict access to security events and session metadata.
+- Define retention, legal hold, export and erasure behavior with F0.1.7 and privacy/compliance review.
+- Secret rotation must be supported for HMAC challenge digests and other server-held keys; key versioning is required so rotation does not invalidate all live records unexpectedly.
+- Backups must protect credential/session/challenge records and be included in recovery plans; restore procedures must consider revoking sessions created after the backup point.
+- Monitor authentication success/failure rates, delivery latency/failures, throttling, refresh replay, session revocation and account-state changes without exposing secrets.
+- Production alerts and thresholds are deployment deliverables; values must be calibrated with real traffic and provider capacity.
+
+---
+
+## 21. Cross-module integration contracts
+
+### F0.1.1 — Tenant isolation
+Authentication resolves global User only. Each Business request validates active Business, active membership, outlet scope and tenant-owned resource relationship. No client Business ID, JWT claim or remembered device replaces authorization. Session context must be request-scoped and cleared between requests/connections.
+
+### F0.1.2 — Database architecture
+Use shared PostgreSQL schema and UUID identity baseline. Persist timestamps in UTC. Keep transactions short; do not hold transactions during external provider calls. Challenge/session records are not stored in ordinary User fields.
+
+### F0.1.3 — Core schema
+Preserve global User, canonical email/E.164 uniqueness, identifier immutability/change flow, at-least-one-verified rule, User activity and last-active-Owner invariants. Any extra core User field or altered invariant requires a formal change request.
+
+### F0.1.5 — RBAC and authorization
+F0.1.4 proves global identity. F0.1.5 decides permissions. A session must not freeze role/permission claims as authority. Permission checks use current membership and role catalogue; role changes take effect according to F0.1.5 freshness contract.
+
+### F0.1.6 — Invitation and membership lifecycle
+Invitations are not signup verification and do not create an independent global identity. An invited email/phone must be matched to a verified global User under F0.1.6 policy. Membership suspension/revocation is separate from global account deactivation. Last active Owner rules remain binding.
+
+### F0.1.7 — Audit/idempotency/outbox
+F0.1.4 supplies event catalogue and minimum envelope. F0.1.7 supplies durable event persistence, outbox/inbox, idempotency and retention. Authentication state changes that require notification must publish reliable event intent.
+
+### F0.1.8 — Platform support/admin
+No support impersonation or direct identity override is authorized. Manual lost-access recovery, privileged support identity proof, break-glass access, approval and audit workflow must be designed there before production support operations.
+
+### F0.2 — Core/API foundation
+F0.2 resolves API envelopes, HTTP status conventions, cookie vs Authorization header transport, CORS/CSRF, request IDs, exception handling, health/readiness and shared configuration. It must not weaken F0.1.4 authentication semantics.
+
+### Offline POS/device
+Human User authentication and registered POS device authentication are distinct. Device keys, offline credentials, local unlock, revocation propagation and offline session expiry belong to the offline/device checkpoint. A human refresh token must not become a long-lived device credential.
+
+### Customer/WhatsApp identity
+Customer phone, WhatsApp recipient, consent and customer profile are separate from staff/business User login identity. Marketing opt-in is not authentication consent; a WhatsApp destination is not verified login identity by implication.
+
+---
+
+## 22. Proposed security regression matrix
+
+These are design scenarios only. They have not been implemented or executed.
+
+| IDs | Area | Required scenario coverage |
+|---|---|---|
+| AUTH-T001–T010 | Identifier normalization | Email trim/case-fold, phone E.164, malformed input, ambiguous dual identifier, duplicate canonical identifier, NULL handling, inactive identifier reservation |
+| AUTH-T011–T020 | Registration | Valid signup, pending state, verified eligibility, duplicate signup, concurrent signup, delivery failure, resend supersession, expired verification, replay, unverified login denial |
+| AUTH-T021–T035 | Password | Correct/incorrect password, long passphrase, boundary length, compromised password, hash upgrade, password change, reset, secret redaction, no plaintext persistence |
+| AUTH-T036–T050 | OTP/challenge | Random generation contract, digest-at-rest, expiry, wrong purpose, wrong destination, attempt exhaustion, resend cooldown, superseded code, single-use atomic consume, concurrent verify, throttle dimensions |
+| AUTH-T051–T065 | Login/step-up | Email login, phone login, wrong credentials, inactive User, unverified User, new device step-up, trusted device signal, risk trigger, wrong OTP, provider outage, no session before step-up, generic enumeration response |
+| AUTH-T066–T080 | Session | Issue, access expiry, refresh, rotation, concurrent refresh, replay family revocation, logout, logout-all, per-session revoke, expired refresh, stolen token response, digest-only storage, session list isolation, absolute expiry, idle expiry |
+| AUTH-T081–T095 | Recovery | Generic forgot response, valid reset, invalid/expired/replayed reset, concurrent reset, reset invalidates sessions, notification failure, no verified destination, lost-all-access refusal, no knowledge-question bypass, reset rate limits |
+| AUTH-T096–T110 | Identifier change | Candidate pending, new destination verification, old identifier preserved, conflict, concurrent claim, expiry, replay, notification old/new, retain at least one verified identifier, session revocation, no automatic account merge |
+| AUTH-T111–T125 | Account lifecycle | Deactivation blocks login, revokes sessions, invalidates challenges, reactivation audit, security hold, membership remains, business data remains, membership suspension does not deactivate global User, last active Owner cannot be removed by account transition |
+| AUTH-T126–T140 | Tenant boundary | Valid global login without membership gets no Business access; inactive Business denied; suspended membership denied; revoked membership denied; wrong Business denied; Outlet scope enforced; stale role claim ignored; cross-tenant cache/context isolation |
+| AUTH-T141–T150 | Abuse/privacy | Enumeration, credential stuffing throttle, OTP spray, resend flood, IP/account combined limits, generic errors, secrets absent from logs, event minimization, support bypass denied, provider callback forgery |
+| AUTH-T151–T160 | Reliability/integration | Delivery retries, duplicate callbacks, outbox failure/retry, event correlation, key rotation, database unavailable fail-closed, notification failure after successful security mutation, backup restore session policy, clock/UTC expiry boundaries, request correlation |
+
+### 22.1 Required test assertions
+
+- Assert both positive and negative behavior.
+- Assert database state after failed and concurrent operations, not only HTTP response.
+- Assert no raw OTP/password/session/recovery secret in database fields, logs, events or error responses.
+- Assert one-time operations remain one-time under concurrency.
+- Assert revocation is effective across all application instances and any future cache.
+- Assert tenant access is denied even when a valid global session exists but membership/Business/Outlet conditions fail.
+- Assert account lifecycle never violates F0.1.3 last-active-Owner invariant.
+- Do not label this matrix “green” until a separately authorized implementation phase runs it and records evidence.
+
+---
+
+## 23. Open design dependencies and explicit deferrals
+
+| Dependency | Required resolution | Owner |
+|---|---|---|
+| AUTH decision approval | Approve/amend AUTH-01–AUTH-18 recommendations | Product owner |
+| F0.1.5 RBAC | Current membership/role/permission freshness and action authorization | F0.1.5 |
+| F0.1.6 membership | Invitation-to-global-identity binding and membership lifecycle | F0.1.6 |
+| F0.1.7 events | Durable security event, outbox, idempotency and retention | F0.1.7 |
+| F0.1.8 support | Lost-all-identifiers recovery, support verification and break-glass controls | F0.1.8 |
+| F0.2 API foundation | Cookie/header transport, CSRF/CORS, error envelope, shared request conventions | F0.2 |
+| Offline POS | Device authentication, offline user unlock and revocation propagation | Offline/device checkpoint |
+| Provider selection | Email provider, SMS future option, service levels, callbacks, costs and data location | Provider/integration design |
+| Compliance review | Security-event and identifier retention/erasure obligations | Privacy/legal review |
+
+No dependency is considered resolved merely because a later checkpoint is listed. Cross-module contract conflicts must be revisited before F0.1.4 closure.
+
+---
+
+## 24. Acceptance criteria for F0.1.4 closure
+
+F0.1.4 may be marked **Approved / Closed** only when:
+1. AUTH-01–AUTH-18 recommendations are explicitly approved, amended or deferred by the owner.
+2. All inherited F0.1.1–F0.1.3 constraints are preserved.
+3. Registration, verification, login, step-up, logout, session, recovery, identifier-change and account lifecycle flows are complete.
+4. OTP generation/storage/expiry/attempt/replay/resend/delivery failure policies are unambiguous.
+5. Password policy and password-hash upgrade strategy are specified.
+6. Session issuance, storage, rotation, expiry, replay detection, revocation and tenant authorization freshness are unambiguous.
+7. User deactivation and last-active-Owner invariants are consistent.
+8. Identifier uniqueness, pending change and concurrent claim behavior are complete.
+9. Threat model, anti-enumeration and abuse controls are complete.
+10. API semantics, error taxonomy and F0.2 dependencies are documented.
+11. Security event contracts and F0.1.7 dependencies are explicit.
+12. Invitation, RBAC, support, offline-device and customer/WhatsApp boundaries are explicit.
+13. Security regression matrix is reviewed; it is not misrepresented as executed.
+14. Consolidated audit findings are remediated or explicitly owner-accepted.
+15. Document and Master Index are fetched after update and verified.
+16. Owner explicitly approves the final consolidated design.
+
+---
+
+## 25. Current status and exact next action
+
+**Current status:** Scope and AUTH-01–AUTH-18 decision areas approved on 2026-12-16. This version contains a consolidated architecture and recommendations for all decision areas. The recommended choices are **pending explicit owner approval**. Consolidated design audit and remediation are still required.
+
+**Next action:** Owner reviews the consolidated recommendations and approves/amends AUTH-01–AUTH-18. After that, perform a consolidated design audit, close findings, update the Master Index and request final F0.1.4 design closure approval.
+
+**Implementation authorization:** NOT GRANTED. No code, SQL, DDL, migration, database change, provider setup, API, UI, deployment or merge is authorized.
+
