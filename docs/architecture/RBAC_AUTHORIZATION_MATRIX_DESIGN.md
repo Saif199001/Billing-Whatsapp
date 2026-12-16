@@ -501,6 +501,20 @@ The proposed MVP separates the following requests from approvals:
 
 Only Owner receives these approval permissions in the proposed matrix. Admin and Manager may request selected actions but cannot approve their own request. Owner approval still requires the domain workflow to validate the actor is not the requester. Where the owner is the only eligible approver, the domain checkpoint must explicitly decide whether a narrowly defined owner self-approval exception is acceptable; until then, the safe default is deny and escalate to a documented alternative process. This avoids silently inventing a bypass.
 
+### 10.2 Role assignment and protected membership rules
+
+The following guardrails refine the proposed role matrix and are mandatory unless the owner explicitly changes them:
+
+- The `owner` role is assignable only by an active Owner through the controlled ownership/role-assignment workflow. Admin cannot assign, remove, demote, suspend or revoke a membership currently holding the Owner role.
+- Admin may assign only `admin`, `manager`, `cashier` or `viewer` to a non-Owner target membership. Admin cannot grant a role above the Admin boundary or alter the role of an Owner.
+- Manager, Cashier and Viewer have no role-assignment or membership-lifecycle mutation authority.
+- An Owner may assign an Owner role to another eligible membership only when the transaction preserves the F0.1.3 invariant that every active Business retains at least one active Owner. The workflow must not create a transient zero-Owner state.
+- No actor may change their own role or broaden their own Outlet scope through ordinary membership-management APIs. Ownership transfer is a separate, explicit workflow and must not be implemented as self-service role mutation.
+- Suspending/revoking/demoting any Owner membership is restricted to an active Owner and must pass the last-Owner invariant. Admin's general `members.suspend` / `members.revoke` permissions do not apply to Owner memberships.
+- Target membership, target Business, target role and resulting Outlet scope must be revalidated in one transaction. Role assignment and scope changes must be audited and trigger authorization-policy cache/version invalidation after commit.
+
+These restrictions are intentionally more specific than a generic role hierarchy. The five role codes are not treated as a numeric privilege ladder for arbitrary inheritance; effective authority is the explicit RolePermission mapping plus these target-role guardrails and all domain policies.
+
 ## 11. Object-level authorization contract
 
 ### 11.1 Lookup-before-disclosure
