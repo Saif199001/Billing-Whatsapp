@@ -2,7 +2,7 @@
 
 **Project:** Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.4  
-**Status:** SEVEN REMAINING DESIGN DECISIONS OWNER-APPROVED — FRESH CONSOLIDATED AUDIT PENDING — FINAL OWNER CLOSURE PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Status:** SEVEN REMAINING DESIGN DECISIONS OWNER-APPROVED — FRESH CONSOLIDATED AUDIT PASSED — FINAL OWNER CLOSURE PENDING — IMPLEMENTATION NOT AUTHORIZED  
 **Version:** 0.4  
 **Design branch:** `design/f0-1-4-auth-account-lifecycle`  
 **Baseline commit:** `f1143fe83d585841f4871a8b467e501653b9948c`  
@@ -1601,6 +1601,48 @@ The following scenarios extend AUTH-R01–R30. They are design acceptance cases,
 
 **Owner decision record (2026-12-16):** The owner explicitly approved all seven recommendations AUTH-08, AUTH-09, AUTH-10, AUTH-13, AUTH-15, AUTH-16 and AUTH-17 together, without amendment. The approved values and boundaries are recorded in §§27.16–27.22. Approval is limited to design policy and contracts; it does not authorize implementation.
 
-**F0.1.4 status after owner decision (2026-12-16):** The remaining design contracts in §§27.16–27.22 and all seven decisions AUTH-08/09/10/13/15/16/17 are owner-approved without amendment. No further decision reconciliation is required for these seven items. The next gate is a fresh consolidated audit of the complete F0.1.4 document against F0.1.1–F0.1.3, Blueprint and Market Truth, followed by explicit owner closure approval. F0.1.5 must not begin before that gate.
+**F0.1.4 status after owner decision and fresh audit (2026-12-16):** The remaining design contracts in §§27.16–27.22 and all seven decisions AUTH-08/09/10/13/15/16/17 are owner-approved without amendment. The fresh consolidated audit recorded in §27.25 passed with zero open Critical, High, Medium or Low findings. The remaining gate is explicit owner approval of F0.1.4 closure. F0.1.5 must not begin before that approval.
+
+
+### 27.25 fresh consolidated F0.1.4 design audit — PASSED (2026-12-16)
+
+**Audit scope and evidence**
+- Re-read the complete F0.1.4 Authentication & Account Lifecycle design, including Sections 1–27.24, AUTH-01–AUTH-18, historical findings F14-A01–A12, remediation sections, cross-module contracts and proposed regression coverage.
+- Cross-checked against the owner-approved F0.1.1 Multi-Tenant Security, Isolation & Scalability design; F0.1.2 Database Architecture; F0.1.3 Core Database Schema; locked Product Blueprint v1.0; and locked Market Truth v1.0.
+- Reviewed consistency of global identity, identifier verification/uniqueness, account eligibility, session and refresh authority, credential secrecy, lifecycle/security holds, last-active-Owner protection, tenant authorization freshness, audit/outbox semantics, privacy/retention boundaries, device visibility, offline-device separation and API/versioning dependencies.
+- This was a documentation and architecture consistency audit. No code, SQL, migrations, provider integration or runtime test execution was performed.
+
+**Findings identified and resolved during this audit**
+
+| Finding | Severity | Observation | Resolution |
+|---|---|---|---|
+| F14-A13 | Medium | Several earlier sections and the original decision register still described AUTH-08/09/10/13/15/16/17 as pending, and §4.3 retained a superseded email-or-phone login recommendation despite the later owner approval. | Reconciled §4.3 and §5; marked §27.15 as a superseded historical snapshot; updated §§27.16–27.22 titles and decision language to owner-approved; recorded the seven decisions consistently. |
+| F14-A14 | Medium | Two phone-contact assurance statements still implied phone verification in MVP, conflicting with the approved email-only authentication channel and optional unverified phone-contact policy. | Updated the assurance matrix and identifier invariants to state that phone contact remains unverified in F0.1.4 MVP and has no login, recovery or step-up effect; future phone verification requires a separate approved design. |
+
+Both findings were corrected in the authentication design document before this audit was finalized and the corrected content was re-fetched and verified.
+
+**Cross-document consistency result**
+- F0.1.1: PASS — global identity, server-validated BusinessMembership, request-scoped tenant context, Outlet sub-scope, no client-supplied tenant authority, support-access separation and RLS defense-in-depth are preserved.
+- F0.1.2: PASS — shared Neon PostgreSQL architecture, UUID identifiers, UTC timestamptz, short transactions, external side effects after commit, transactional outbox/inbox, scoped idempotency and append-oriented audit principles are preserved.
+- F0.1.3: PASS — global User remains tenant-independent; nullable email/phone and at-least-one-verified core invariant are preserved; email-only MVP login is an intentionally narrower authentication eligibility rule; global uniqueness, identifier reservation, immutable identity, membership and last-active-Owner constraints are not weakened.
+- Blueprint v1.0: PASS — versioned authentication API boundary, offline-first POS, provider isolation, security, auditability and privacy-by-design are respected. Human User authentication is not conflated with offline POS device credentials.
+- Market Truth v1.0: PASS — customer/WhatsApp contact is not treated as staff login identity; data minimization, privacy and consent principles are preserved.
+
+**Final audit result**
+
+<badge color="success">PASS</badge> **0 open Critical / 0 open High / 0 open Medium / 0 open Low findings.** No change to the approved F0.1.1–F0.1.3 architecture or locked product baselines is required. All seven remaining owner decisions are recorded as approved without amendment.
+
+**Deferred dependencies that remain intentionally outside F0.1.4**
+- F0.1.5 owns RBAC permission/action mapping and authorization matrix.
+- F0.1.6 owns invitation and membership lifecycle workflows.
+- F0.1.7 owns durable audit/outbox/inbox/idempotency implementation and retention mechanics.
+- F0.1.8 owns privileged platform-support actor/workflow authorization.
+- F0.2 owns common API transport, cookie/header profile, CSRF/CORS and shared API conventions.
+- Offline POS/device checkpoint owns device credentials, local unlock, offline authentication and revocation propagation.
+- Legal/compliance review must set numeric retention periods, erasure basis and backup expiry. Production validation must benchmark Argon2id parameters and tune abuse-control thresholds without silently weakening approved policy.
+
+AUTH-T001–T160 and AUTH-R01–R60 remain proposed regression scenarios only; they have not been executed. This audit pass does not constitute implementation readiness testing or project-wide implementation authorization.
+
+**Next gate:** Request explicit owner approval to close F0.1.4. Until that approval is received, F0.1.4 remains open, F0.1.5 must not start, and implementation remains unauthorized.
 
 **Implementation remains unauthorized:** No code, SQL/DDL, migrations, API implementation, provider setup, UI, test execution, deployment, merge or branch promotion is authorized by this design preparation.
