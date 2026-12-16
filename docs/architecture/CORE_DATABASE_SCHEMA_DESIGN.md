@@ -386,7 +386,15 @@ A normal FK to a globally unique UUID does not by itself express same-tenant own
 
 Django's exact composite-FK support must be verified in a technical spike. If the ORM cannot express a required composite FK, use a reviewed DB-level migration/constraint strategy and test on the actual PostgreSQL version. Do not silently downgrade this to application-only validation.
 
-### A02 remediation — database-enforced global identity uniqueness\n\nThe previously approved CORE-02 uniqueness decision is implemented in this design as two explicit PostgreSQL constraints, not merely as application validation:\n- Email: a unique expression index on `LOWER(email)` filtered with `WHERE email IS NOT NULL`. Email is trimmed and canonicalized before persistence. This is case-insensitive and permits multiple NULL values.\n- Phone: a unique partial index on `phone_e164` filtered with `WHERE phone_e164 IS NOT NULL`. Phone is normalized to E.164 before persistence and permits multiple NULL values.\n\nBoth constraints are global across the `accounts_user` table, not tenant-scoped. Unverified identifiers reserve their values, and inactive User records retain their identifiers. The database indexes are the final concurrency-safe authority; pre-save checks are only a user-friendly early validation and cannot replace them.\n\nIdentifier-change safety belongs to the authentication design: store a pending candidate separately from the current verified value, verify the candidate, then atomically claim it by updating the User row. If another account claims it first, the database constraint rejects the update and the current identifier remains unchanged. Pending values are not part of this core User schema. No verification state, OTP, or pending-change table is added by this checkpoint.\n\n## 9. Uniqueness, checks and lifecycle
+### A02 remediation — database-enforced global identity uniqueness
+
+The previously approved CORE-02 uniqueness decision is implemented in this design as two explicit PostgreSQL constraints, not merely as application validation:
+- Email: a unique expression index on `LOWER(email)` filtered with `WHERE email IS NOT NULL`. Email is trimmed and canonicalized before persistence. This is case-insensitive and permits multiple NULL values.
+- Phone: a unique partial index on `phone_e164` filtered with `WHERE phone_e164 IS NOT NULL`. Phone is normalized to E.164 before persistence and permits multiple NULL values.
+
+Both constraints are global across the `accounts_user` table, not tenant-scoped. Unverified identifiers reserve their values, and inactive User records retain their identifiers. The database indexes are the final concurrency-safe authority; pre-save checks are only a user-friendly early validation and cannot replace them.
+
+Identifier-change safety belongs to the authentication design: store a pending candidate separately from the current verified value, verify the candidate, then atomically claim it by updating the User row. If another account claims it first, the database constraint rejects the update and the current identifier remains unchanged. Pending values are not part of this core User schema. No verification state, OTP, or pending-change table is added by this checkpoint.\n\n## 9. Uniqueness, checks and lifecycle
 
 | Entity | Constraint | Proposed scope |
 |---|---|---|
