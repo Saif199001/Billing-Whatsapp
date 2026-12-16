@@ -58,7 +58,7 @@ Relevant source contracts:
 
 1. `accounts_user` is a global identity; it has no `business_id`.
 2. Core User profile fields are `display_name`, nullable `email`, nullable `phone_e164`, `is_active`, `created_at`, `updated_at`.
-3. At least one of email or phone must be verified before the account is eligible for authenticated use.
+3. At least one of email or phone must be verified to satisfy the F0.1.3 core identity invariant. F0.1.4 MVP login eligibility is narrower: a verified email is mandatory; a verified phone alone does not enable MVP login.
 4. Non-NULL email and phone are globally unique. Email canonicalization is trimmed/case-folded; phone is normalized E.164. Database unique indexes remain the final concurrency-safe uniqueness authority.
 5. Unverified identifiers reserve their values; inactive accounts retain identifiers.
 6. Identifier change uses a separate pending candidate; verification precedes atomic claim. The existing identifier remains in place on conflict/failure.
@@ -141,24 +141,24 @@ Rationale:
 
 | ID | Recommended MVP decision | Alternatives / trade-off | Owner status |
 |---|---|---|---|
-| AUTH-01 Login identifiers | Either verified email or verified E.164 phone can be used; one normalized identifier per login request. | Email-only/phone-only is simpler but excludes users; requiring both reduces reach. | Approval required |
-| AUTH-02 Primary factor | Password as primary factor; no passwordless login in MVP. | OTP-only increases delivery dependency; passkeys need recovery/device readiness. | Approval required |
-| AUTH-03 Signup verification | Require at least one verified identifier before account becomes login-eligible. Prefer email verification for initial MVP; phone verification can be supported where selected. | Both identifiers mandatory creates signup friction and excludes users lacking one channel. | Approval required |
-| AUTH-04 Login step-up | Password on every login; email OTP on new/untrusted device, risk escalation and sensitive security changes. | OTP every login is stronger but more disruptive; no step-up is lower assurance. | Approval required |
-| AUTH-05 OTP delivery | Provider-neutral delivery interface; email is initial channel. SMS is a future adapter. WhatsApp is not an authentication channel in MVP. | Multi-channel fallback adds cost and takeover surface; email-only creates email-provider dependency. | Approval required |
+| AUTH-01 Login identifiers | Verified email only in MVP; exactly one email submitted per login. Phone is not a login identifier in MVP. | SMS/phone login is deferred until end-to-end channel design is approved. | Owner-approved |
+| AUTH-02 Primary factor | Password is the primary factor for every routine login. | Passwordless and passkey-first are deferred. | Owner-approved |
+| AUTH-03 Signup verification | Verified email is mandatory for MVP signup/login eligibility; phone remains optional. | Preserves nullable core User fields; phone-only login is deferred. | Owner-approved |
+| AUTH-04 Login step-up | Email OTP on first/untrusted device, elevated-risk login and defined sensitive actions; no OTP on routine trusted-device login absent risk trigger. | Every-login OTP is not selected for MVP. | Owner-approved |
+| AUTH-05 OTP delivery | Email only in MVP through provider-neutral delivery boundary; SMS is future design; WhatsApp excluded. | No silent fallback to an unverified or unsupported channel. | Owner-approved |
 | AUTH-06 OTP policy | 8-digit cryptographically random code; 5-minute validity; 5 verification attempts; resend cooldown 60 seconds; rolling limits by challenge, account, destination and IP. Store only keyed digest; single-use and purpose-bound. | Shorter validity increases delivery-expiry failures; higher attempts increase guessing risk. | Approval required |
-| AUTH-07 Password policy | Minimum 12 characters; allow long passphrases; maximum at least 128 characters; no arbitrary composition rules; breached/common-password screening; Argon2id password hashing with parameters benchmarked at deployment. | PBKDF2 is a fallback if operational/runtime constraints require it; bcrypt is not preferred for new design. | Approval required |
+| AUTH-07 Password policy | 12–128 Unicode code points; maximum UTF-8 encoded size 512 bytes; no silent trim/normalization/truncation; Argon2id. | Password limits owner-approved; hashing parameters benchmarked before deployment. | Owner-approved |
 | AUTH-08 Session model | Opaque random bearer credentials backed by server-side session records; store only token digests; short-lived access credential plus rotating refresh credential. | JWT reduces lookup dependency but complicates immediate revocation and stale authorization. | Approval required |
 | AUTH-09 Session lifetime | Proposed access 15 minutes; refresh idle 7 days and absolute 30 days; rotate on use; revoke family on replay; logout current and logout-all supported. | Longer refresh reduces re-login but increases stolen-token exposure. | Approval required |
 | AUTH-10 Account lifecycle | User core `is_active` remains authoritative enabled/disabled gate; separate account security state records may represent pending verification, recovery hold or security lock. No duplicate competing active flag. | Adding many permanent User states complicates F0.1.3 schema and downstream modules. | Approval required |
-| AUTH-11 Recovery | Verified email challenge + password reset; invalidate other sessions after successful reset; if all verified channels lost, manual high-assurance support recovery is deferred to platform support design, with no weak knowledge-only fallback. | SMS/WhatsApp fallback expands takeover surface; support recovery requires auditable controls. | Approval required |
+| AUTH-11 Recovery | Verified-email challenge + password reset; no phone/SMS/WhatsApp fallback in MVP; all-channel loss requires separately approved high-assurance support recovery. | No knowledge-question or informal operator bypass. | Owner-approved |
 | AUTH-12 Identifier changes | Pending candidate record; prove control of new destination; notify old verified destination; atomically claim after verification; old value remains active until commit. Revoke sessions or require re-authentication after change. | Immediate replacement risks lockout and identifier hijack. | Approval required |
 | AUTH-13 MFA/passkeys/OAuth | MVP: password + email step-up; no OAuth, passkeys or TOTP in initial scope. Design extension points only. | OAuth adds account-linking and provider outage risks; passkeys require recovery support. | Approval required |
 | AUTH-14 Abuse controls | Layered throttling, generic public responses, progressive delays/risk challenges, no permanent automatic account lockout from unauthenticated attempts. | Hard lockout permits denial-of-service; CAPTCHA alone is not sufficient. | Approval required |
 | AUTH-15 Security notifications | Notify verified destination on new login/device, password reset/change, identifier change, session revocation and account-state change; never include secrets. | Too many notifications create fatigue; event severity policy needed. | Approval required |
 | AUTH-16 Audit/retention | Emit structured security events with actor/subject/outcome/correlation/time and minimized network/device metadata; retention schedule finalized in F0.1.7/legal review. | Retaining raw IP/device data indefinitely conflicts with minimization. | Approval required |
 | AUTH-17 Device/session visibility | Session inventory with coarse device label, created/last-seen, approximate IP metadata and revocation; do not treat browser/device fingerprint as identity proof. Offline POS device credentials are separate. | Detailed fingerprinting is invasive and spoofable. | Approval required |
-| AUTH-18 Closure/deletion | Distinguish temporary suspension/deactivation from closure/erasure request; preserve business/financial records and memberships per retention obligations; closure blocked while User is last active Owner until ownership transfer. | Immediate hard delete breaks audit, ownership and financial integrity. | Approval required |
+| AUTH-18 Closure/deletion | Separate deactivation, closure request, closure and legally permitted erasure/pseudonymization; preserve memberships and business/financial history; last-active-Owner protections apply. | No routine hard delete or blanket cascade. | Owner-approved |
 
 The owner may approve, amend or defer each recommendation. No row becomes locked solely because it appears in this table.
 
@@ -172,19 +172,19 @@ The owner may approve, amend or defer each recommendation. No row becomes locked
 - Phone: parse and normalize to E.164 before lookup or claim. Do not infer country code from arbitrary ambiguous input; registration UI/API must collect or establish country context explicitly.
 - Reject malformed identifiers before challenge creation.
 - Never use display name, Business name, WhatsApp contact or client-provided User ID as authentication proof.
-- A login request accepts exactly one identifier field (email or phone), not both, to avoid ambiguous lookup behavior.
+- MVP login accepts exactly one email field; phone is not accepted as a login identifier. Reject requests that submit both email and phone or attempt phone-only login.
 
 ### 6.2 Signup flow
 
 Recommended sequence:
-1. Client submits display name, one login identifier, and password.
-2. Server canonicalizes identifier and validates password policy.
+1. Client submits display name, email and password; phone may be supplied only as optional contact data.
+2. Server canonicalizes email and validates the owner-approved password policy.
 3. Server checks identifier availability without disclosing another account's existence.
 4. Server creates a pending identity/account record and a purpose-bound verification challenge in one controlled transaction boundary.
 5. Challenge delivery is queued through the provider-neutral delivery boundary; response does not reveal provider secrets.
 6. User submits the challenge.
-7. Server verifies expiry, purpose, destination, attempt budget and single-use status; atomically consumes challenge and marks that identifier verified.
-8. Account becomes eligible for login only when at least one identifier is verified and User is active.
+7. Server verifies expiry, purpose, exact email destination, attempt budget and single-use status; atomically consumes challenge and marks the email verified.
+8. Account becomes eligible for MVP login only when the email is verified, User.is_active is true, and no lifecycle/security restriction blocks authentication. The inherited F0.1.3 at-least-one-verified rule remains the core identity baseline.
 9. User receives a generic success response and a security notification where appropriate.
 
 Duplicate signup and race handling:
@@ -215,11 +215,12 @@ Signup, login, resend and recovery responses must not reveal whether an email/ph
 
 ### 7.1 Password policy recommendation
 
-- Minimum 12 characters; support passphrases and spaces.
-- Maximum length at least 128 characters; reject unreasonable payload sizes safely.
+- Minimum 12 Unicode code points; support passphrases and spaces.
+- Maximum 128 Unicode code points and maximum 512 UTF-8 encoded bytes.
+- Reject malformed Unicode and oversized request bodies before hashing.
 - Do not impose arbitrary upper/lowercase/digit/symbol composition rules.
 - Block known-compromised/common passwords using a privacy-preserving screening method where operationally available.
-- Do not silently trim or normalize passwords.
+- Do not silently trim, normalize, case-convert or truncate passwords. Count Unicode code points consistently and encode validated input as UTF-8 bytes for Argon2id.
 - Password change requires current password or a recent step-up challenge.
 - Password reset uses a single-use, short-lived recovery challenge and does not reveal account existence.
 - Passwords are never logged, emailed, returned in API responses or stored reversibly.
@@ -248,7 +249,6 @@ After password reset/change:
 
 Every challenge is bound to exactly one purpose:
 - `SIGNUP_VERIFY_EMAIL`
-- `SIGNUP_VERIFY_PHONE` (only if phone verification is enabled)
 - `LOGIN_STEP_UP`
 - `PASSWORD_RESET`
 - `IDENTIFIER_CHANGE_NEW_DESTINATION`
@@ -298,7 +298,7 @@ SENT → EXPIRED
 - Do not weaken verification or step-up because a provider is unavailable.
 - Return a generic retryable response without exposing provider internals.
 - Apply bounded retries through the future delivery/outbox design; avoid duplicate sends.
-- Provide an alternate channel only if the User has already verified/registered it and the flow policy explicitly permits it.
+- MVP has no alternate authentication challenge channel. Do not fall back to phone, SMS or WhatsApp when email delivery fails.
 - Recovery when all verified channels are inaccessible follows AUTH-11, not an improvised support bypass.
 
 ---
@@ -307,10 +307,10 @@ SENT → EXPIRED
 
 ### 9.1 Routine login
 
-1. Accept one canonical email or E.164 phone plus password.
+1. Accept exactly one canonical email plus password; reject phone-only or ambiguous dual-identifier login requests.
 2. Resolve global User without revealing existence.
 3. Verify password using the stored hash parameters.
-4. Confirm User is active and at least one login identifier is verified.
+4. Confirm the exact submitted email is individually verified, User.is_active is true, and lifecycle/security restrictions permit authentication.
 5. Evaluate risk and device trust signals.
 6. If no step-up required, create a session and return credentials.
 7. If step-up required, create a short-lived, purpose-bound challenge; do not issue a full application session until completed.
@@ -410,15 +410,15 @@ A User may belong to multiple Businesses. The authenticated session remains glob
 | State/condition | Meaning | Login behavior | Tenant behavior |
 |---|---|---|---|
 | Pending verification | User record exists but no verified identifier yet | No normal session | No access |
-| Active | User `is_active=true`, at least one verified identifier | Eligible for authentication | Still requires active membership/Business/Outlet and permission |
+| Active | User `is_active=true`, verified email present, and no lifecycle/security restriction | Eligible for email + password authentication, subject to risk-based step-up | Still requires active membership/Business/Outlet and permission |
 | Suspended/deactivated | User `is_active=false` | Denied; sessions revoked | Denied for all tenant operations |
-| Security hold | Temporary authentication restriction for investigation/recovery; separate security state, not a competing User active flag | Denied or step-up/recovery only according to controlled policy | No tenant access until cleared |
+| Security hold | Separate authoritative restriction; not a competing User active flag | Denied; no login/session issuance until authorized release | No tenant access until cleared |
 
 The User core `is_active` field remains the authoritative account enabled/disabled gate. Do not add an independent account status field that can contradict it without an explicit F0.1.3 change request.
 
 ### 11.2 Who may change state
 
-- User may request self-deactivation/closure through authenticated, re-authenticated flow.
+- User may request self-deactivation/closure through authenticated, recently reauthenticated flow and email OTP where required; lifecycle transitions follow Section 27.
 - Platform security/operator action requires the separately designed platform support/admin workflow, purpose-bound and audited.
 - Business Owner/Admin cannot deactivate a global User account merely because their membership in one Business should end; they use membership lifecycle controls in F0.1.6.
 - Membership suspension/revocation is not global account suspension.
@@ -439,9 +439,9 @@ On User deactivation/suspension:
 
 ### 12.1 Standard password reset
 
-1. User submits one identifier.
+1. User submits one email address.
 2. API returns the same generic response whether or not the account exists.
-3. If eligible, server creates a purpose-bound reset challenge for an already verified destination.
+3. If eligible, server creates a purpose-bound reset challenge only for that exact already verified email destination.
 4. User proves possession of the verified destination.
 5. Server permits password replacement only after valid single-use challenge and any required risk checks.
 6. Reset challenge is atomically consumed; outstanding reset challenges are invalidated.
@@ -484,7 +484,7 @@ Provide a controlled session-revocation/recovery path. Revoke sessions, invalida
 - Candidate already belongs to another User: fail without account merge or disclosure.
 - Two Users claim same candidate concurrently: database uniqueness authority chooses one; loser retains old identifier.
 - User loses old destination while change is pending: candidate proof alone is not enough to bypass any additional risk policy; high-risk cases go to recovery.
-- A User must retain at least one verified identifier to remain login-eligible.
+- A User must retain a verified email to remain MVP login-eligible; removing the only verified email is prohibited until a replacement email is verified and atomically claimed.
 - Email/phone reassignment is never automatic on account closure or inactivity; identifier release requires an explicit retention/release policy and owner approval.
 
 ---
@@ -581,7 +581,7 @@ The following logical records are recommended. Physical schema, columns, indexes
 
 | Logical record | Purpose | Key invariants |
 |---|---|---|
-| User (F0.1.3) | Global identity/profile | No tenant ID; global canonical identifier uniqueness; at least one verified identifier before login eligibility |
+| User (F0.1.3) | Global identity/profile | No tenant ID; global canonical identifier uniqueness; F0.1.3 requires at least one verified identifier; F0.1.4 MVP login additionally requires verified email |
 | Credential | Password credential material | One current credential per User in MVP; encoded Argon2id hash only; no plaintext; credential version/change timestamps |
 | IdentifierVerification | Verification state for email/phone | User + identifier + verified timestamp; cannot bypass global unique claim |
 | PendingIdentifierChange | Candidate identifier transition | Separate candidate; one controlled pending change per identifier type/User; atomic claim; old value preserved |
@@ -753,7 +753,7 @@ These are design scenarios only. They have not been implemented or executed.
 | AUTH-T011–T020 | Registration | Valid signup, pending state, verified eligibility, duplicate signup, concurrent signup, delivery failure, resend supersession, expired verification, replay, unverified login denial |
 | AUTH-T021–T035 | Password | Correct/incorrect password, long passphrase, boundary length, compromised password, hash upgrade, password change, reset, secret redaction, no plaintext persistence |
 | AUTH-T036–T050 | OTP/challenge | Random generation contract, digest-at-rest, expiry, wrong purpose, wrong destination, attempt exhaustion, resend cooldown, superseded code, single-use atomic consume, concurrent verify, throttle dimensions |
-| AUTH-T051–T065 | Login/step-up | Email login, phone login, wrong credentials, inactive User, unverified User, new device step-up, trusted device signal, risk trigger, wrong OTP, provider outage, no session before step-up, generic enumeration response |
+| AUTH-T051–T065 | Login/step-up | Verified-email login, phone-login rejection, ambiguous identifier rejection, wrong credentials, inactive User, unverified email, new/untrusted device step-up, trusted-device signal, risk trigger, wrong OTP, provider outage, no session before step-up, generic enumeration response |
 | AUTH-T066–T080 | Session | Issue, access expiry, refresh, rotation, concurrent refresh, replay family revocation, logout, logout-all, per-session revoke, expired refresh, stolen token response, digest-only storage, session list isolation, absolute expiry, idle expiry |
 | AUTH-T081–T095 | Recovery | Generic forgot response, valid reset, invalid/expired/replayed reset, concurrent reset, reset invalidates sessions, notification failure, no verified destination, lost-all-access refusal, no knowledge-question bypass, reset rate limits |
 | AUTH-T096–T110 | Identifier change | Candidate pending, new destination verification, old identifier preserved, conflict, concurrent claim, expiry, replay, notification old/new, retain at least one verified identifier, session revocation, no automatic account merge |
@@ -988,19 +988,16 @@ The chosen policy must preserve F0.1.3's nullable email/phone core schema and th
 
 **Not passed / requires remediation:** the 12 findings in Section 26.2. No contradiction with the approved F0.1.3 schema was found that requires changing its locked core fields; the identified gaps can be addressed in F0.1.4's authentication policy and logical contracts, subject to owner approval where product trade-offs change.
 
-### 26.4 Audit disposition
+### 26.4 Historical audit disposition (pre-remediation snapshot)
 
+The following counts describe the original consolidated audit before the owner-approved remediation recorded in Section 27. They are retained as historical evidence and are not the current audit result:
 - Critical: 0
-- High: 4 — all require closure before owner design-closure approval.
-- Medium: 7 — all require closure or explicit owner-accepted deferral before checkpoint closure.
-- Low: 1 — add traceability or obtain explicit owner acceptance.
-- **Overall:** Audit not passed. F0.1.4 remains **Remediation Pending**.
-- No implementation, SQL, DDL, migrations, APIs, provider configuration, UI or deployment is authorized.
-- The recommendations in Sections 5–25 remain proposed until owner approval; this audit does not approve the underlying AUTH decisions.
+- High: 4
+- Medium: 7
+- Low: 1
+- **Historical outcome:** Audit not passed; remediation was required.
 
-**Next action:** Prepare one consolidated remediation package for F14-A01–A12, resolve the login/verification/channel and closure/security-hold decisions, update the design and regression traceability, then repeat the consolidated audit. Do not split this into implementation tasks.
-
-
+The owner subsequently approved the consolidated design-remediation direction. Current remediation documentation and the required next audit are recorded in Section 27 and the Project Design Master Index. No implementation, SQL, DDL, migrations, APIs, provider configuration, UI or deployment is authorized.
 ---
 
 ## 27. Owner-approved consolidated remediation contract — F14-A01–F14-A12
