@@ -2,8 +2,8 @@
 
 **Project:** Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.4  
-**Status:** COMPLETE DESIGN CANDIDATE — CONSOLIDATED OWNER DECISION REVIEW REQUIRED — IMPLEMENTATION NOT AUTHORIZED  
-**Version:** 0.2  
+**Status:** CONSOLIDATED DESIGN AUDIT COMPLETE — REMEDIATION PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 0.3  
 **Design branch:** `design/f0-1-4-auth-account-lifecycle`  
 **Baseline commit:** `f1143fe83d585841f4871a8b467e501653b9948c`  
 **Scope approval:** Owner approved proposed scope and AUTH-01–AUTH-18 decision areas on 2026-12-16.  
@@ -822,4 +822,181 @@ F0.1.4 may be marked **Approved / Closed** only when:
 **Next action:** Owner reviews the consolidated recommendations and approves/amends AUTH-01–AUTH-18. After that, perform a consolidated design audit, close findings, update the Master Index and request final F0.1.4 design closure approval.
 
 **Implementation authorization:** NOT GRANTED. No code, SQL, DDL, migration, database change, provider setup, API, UI, deployment or merge is authorized.
+
+
+
+---
+
+## 26. Consolidated design audit — 2026-12-16
+
+**Audit result:** **NOT PASSED — REMEDIATION REQUIRED**  
+**Audit scope:** F0.1.4 v0.2 against F0.1.1, F0.1.2, F0.1.3, Blueprint v1.0, Market Truth v1.0, and the F0.1.4 scope/AUTH-01–AUTH-18 register.  
+**Reviewed F0.1.4 blob:** `f5fb3ce16b153b7f2fe96bebf197b12a29a2454f`  
+**Finding summary:** 0 Critical, 4 High, 7 Medium, 1 Low.  
+**Execution status:** Documentation audit only. No application tests, code, SQL, migrations, provider calls or database changes were run or made.
+
+### 26.1 Audit method
+
+The review checked:
+1. consistency with the immutable F0.1.3 User, identifier, membership and last-active-Owner decisions;
+2. authentication proof versus identifier verification and account eligibility;
+3. OTP purpose, delivery, recovery and step-up channel reachability;
+4. password, session, refresh, revocation and device trust semantics;
+5. account suspension, security hold, reactivation and closure lifecycle;
+6. abuse controls, concurrency, event/audit and provider failure behavior;
+7. tenant authorization freshness and F0.1.1/F0.1.2 trust boundaries;
+8. completeness and traceability of the AUTH-T001–T160 proposed regression matrix.
+
+### 26.2 Findings register
+
+#### F14-A01 — HIGH — Login does not explicitly verify the submitted identifier
+
+**Evidence:** AUTH-01 allows login with either email or phone. The login flow's eligibility check only requires that at least one identifier on the User is verified. It does not explicitly require the exact identifier submitted in that login request to be verified.
+
+**Risk:** A User with one verified identifier and a second unverified identifier could potentially authenticate using the unverified identifier if it is accepted by identity lookup. This weakens the inherited CORE-01 rule's intended verification boundary.
+
+**Required remediation:** For every login attempt, require the submitted canonical email/phone to be both owned by that User and individually verified. A different verified identifier on the same User must not authorize login using an unverified candidate. Apply the same exact-destination rule to recovery and any destination-based step-up. Add negative and concurrent regression scenarios.
+
+**Closure evidence:** Explicit invariant in AUTH-01/login flow/API contract, plus regression cases for verified-email + unverified-phone and verified-phone + unverified-email.
+
+#### F14-A02 — HIGH — Login identifier policy conflicts with OTP/recovery channel availability
+
+**Evidence:** AUTH-01 permits verified email or verified phone login; AUTH-03 says email is preferred while phone verification may be enabled; AUTH-05 makes email the initial delivery channel and SMS a future adapter; AUTH-04 step-up and AUTH-11 recovery are email-challenge based.
+
+**Risk:** A phone-only User can be eligible under CORE-01 and AUTH-01 but may have no supported route for mandatory step-up or password recovery. The document does not define whether phone-only signup/login is actually supported in MVP or what happens when a User has no verified email.
+
+**Required remediation:** Choose one coherent MVP policy:
+- either require verified email for MVP login/recovery/step-up and explicitly limit phone-only accounts from login until an SMS verification/delivery adapter is approved; or
+- support phone as a login identifier in MVP and define SMS challenge delivery, verification, step-up, recovery, throttling, provider outage and fallback end-to-end.
+
+The chosen policy must preserve F0.1.3's nullable email/phone core schema and the at-least-one-verified invariant; do not silently make both core fields mandatory.
+
+**Closure evidence:** One unambiguous identifier/channel matrix across signup, login, step-up, reset, identifier change and outage handling, with positive/negative regression cases.
+
+#### F14-A03 — HIGH — Account closure/deletion and identifier retention are not fully designed
+
+**Evidence:** AUTH-18 distinguishes deactivation from closure/erasure and says business/financial records must be preserved, while the document defers retention/legal rules and states identifier release requires a separate owner-approved policy. No complete closure state machine or disposition matrix exists for User profile, credentials, identifiers, sessions, challenges, security events and memberships.
+
+**Risk:** A closure request may be impossible to complete consistently, may retain personal data beyond its justified purpose, or may release a globally unique identifier while historical records and audit obligations still depend on identity continuity. It may also conflict with the F0.1.3 rule that inactive accounts retain identifiers.
+
+**Required remediation:** Define distinct operations and state transitions for self-deactivation, account closure request, approved closure, legal/retention hold and erasure/pseudonymization where legally permissible. Specify which data is retained, erased, anonymized or access-restricted; how global identifiers remain reserved or are released; what happens to credentials/sessions/challenges; how BusinessMembership and last-active-Owner invariants are protected; and which decisions require F0.1.8/privacy/legal policy. Do not implement a hard-delete path in F0.1.4.
+
+**Closure evidence:** Lifecycle/state table and per-data-category disposition matrix, with explicit unresolved legal policy items assigned to an owner/checkpoint.
+
+#### F14-A04 — HIGH — Security-hold lifecycle is underspecified
+
+**Evidence:** AUTH-10/Section 11 introduces a separate security hold but does not define its logical authority/record, who may impose or clear it, permitted reasons, duration/review, appeal/recovery path, concurrency with User `is_active`, or precise session/challenge effects.
+
+**Risk:** A security hold can become an undocumented second account-status authority, create permanent accidental lockout, or be bypassed by another authentication route.
+
+**Required remediation:** Define a single authoritative hold record/contract separate from User `is_active`, allowed state transitions, authorized actors (with F0.1.8 dependency for privileged operators), reason taxonomy, start/end/review timestamps, automatic expiry policy if any, session/challenge invalidation, notification and appeal/recovery behavior. Define fail-closed behavior without introducing a competing User active flag.
+
+**Closure evidence:** State machine, actor matrix, effects matrix and regression coverage for hold creation, repeated hold, clearance, expiry, reactivation and concurrent login/session refresh.
+
+#### F14-A05 — MEDIUM — Reactivation endpoint and authorization flow are incomplete
+
+**Evidence:** `POST /account/reactivation-request` is listed as public/controlled, but the actual proof-of-control, eligibility checks, response behavior, security-hold distinction, reviewer/actor and resulting User `is_active` transition are not specified.
+
+**Risk:** An inactive account may be reactivated by an insufficiently verified request, or legitimate users may be permanently locked out because the only recovery route is undefined.
+
+**Required remediation:** Specify self-reactivation versus operator-approved reactivation, exact verified-channel proof, recent-authentication requirements where applicable, abuse limits, notification, audit actor and last-active-Owner checks. Ensure public responses do not enumerate accounts. Align with F0.1.8 when manual support is required.
+
+**Closure evidence:** Complete reactivation flow and negative cases for unverified destination, suspended/held account, revoked session and last-owner invariant.
+
+#### F14-A06 — MEDIUM — Password input encoding and resource bounds are incomplete
+
+**Evidence:** The password policy specifies minimum 12 characters and maximum at least 128 characters, but does not define Unicode character-count semantics, UTF-8 byte cap, normalization behavior beyond no trimming, or a hard request-processing bound before expensive hashing.
+
+**Risk:** Different clients may count passwords differently; unusually large inputs may cause resource exhaustion or inconsistent acceptance.
+
+**Required remediation:** Define Unicode handling (no silent normalization), character-count rule, maximum accepted character and UTF-8 byte lengths, request-body bound, safe handling of invalid Unicode, and consistent hashing input encoding. Keep the limit compatible with passphrases and avoid silent truncation.
+
+**Closure evidence:** Boundary test cases for ASCII, multibyte Unicode, combining characters, maximum bytes, over-limit payload and no-truncation behavior.
+
+#### F14-A07 — MEDIUM — Abuse-control policy lacks coverage and enforceable thresholds for key flows
+
+**Evidence:** OTP send/verify has proposed thresholds, but login password failures, forgot-password requests, identifier-change requests, session refresh, reactivation and repeated session/device revocation do not have an explicit control matrix or initial threshold/tuning ownership.
+
+**Risk:** Attackers may shift from OTP endpoints to password/recovery/session endpoints; inconsistent throttling can enable credential stuffing, enumeration or notification flooding.
+
+**Required remediation:** Add a per-operation abuse-control matrix identifying dimensions (account, destination, IP/network, device/risk), window, action (delay, challenge, temporary throttle), reset behavior, monitoring and user-facing retry semantics. Values may be marked deployment-tuned, but each operation must have a defined control and safe default. Do not permanently lock accounts solely from unauthenticated attempts.
+
+**Closure evidence:** Coverage for every public/high-risk endpoint and regression cases for distributed attempts, shared IPs and recovery flooding.
+
+#### F14-A08 — MEDIUM — Step-up freshness and sensitive-action requirements are ambiguous
+
+**Evidence:** The document refers to “recent re-authentication”, “recent step-up” and `SENSITIVE_ACTION_REAUTH`, but does not define the freshness window, which events satisfy it, or which sensitive actions require password re-entry versus OTP.
+
+**Risk:** Different endpoints may interpret “recent” inconsistently, allowing stale authentication for sensitive changes or creating unnecessary challenge loops.
+
+**Required remediation:** Define a central authentication-assurance context: factor/method, authenticated-at time, step-up time, purpose, session and expiry. Specify initial freshness windows and action-to-assurance mapping for password change, identifier change, logout-all, deactivation, session revocation and other security-sensitive actions. Keep future RBAC/business approvals separate.
+
+**Closure evidence:** Action matrix and tests for just-inside/just-outside freshness boundary, wrong-purpose proof and replay.
+
+#### F14-A09 — MEDIUM — New-device detection and remembered-device trust are not operationally testable
+
+**Evidence:** AUTH-04 requires step-up for new/untrusted devices; AUTH-17 says coarse device labels and no identity-grade fingerprinting. The document does not define what constitutes a device/browser instance, how a remembered marker is created, bound, rotated, expired or revoked, or what happens when browser storage is cleared.
+
+**Risk:** Step-up may be inconsistently triggered or a weak/stolen remembered marker may suppress a required challenge.
+
+**Required remediation:** Define the device marker as a revocable convenience signal only, its creation after successful step-up, cryptographic binding/storage protection, expiry, rotation, revocation, loss/clear behavior and fail-safe default. Specify that missing/invalid marker means untrusted and triggers step-up where policy requires. Do not use fingerprinting as identity proof.
+
+**Closure evidence:** New browser, cleared storage, copied marker, revoked marker, expired marker and shared-device regression cases.
+
+#### F14-A10 — MEDIUM — Session revocation and tenant-membership freshness need a measurable guarantee
+
+**Evidence:** The document requires User activity checks and current BusinessMembership/Business/Outlet checks, and says caches must have bounded staleness, but does not define the maximum stale interval or whether security-sensitive revocations bypass cache.
+
+**Risk:** A revoked session or membership may continue to authorize requests through stale caches or token claims, contradicting F0.1.1/F0.1.3 freshness expectations.
+
+**Required remediation:** Define authoritative checks for User/session and membership/Business/Outlet state; specify that revocation, suspension and deactivation are immediately effective for security-sensitive operations, with no stale token claim fallback. If caching is used, define a strict maximum staleness and invalidation/fail-closed behavior; identify which actions always hit authoritative state. Do not weaken the F0.1.1 tenant boundary.
+
+**Closure evidence:** Explicit freshness contract and multi-instance/cache regression scenarios for logout-all, User deactivation, membership suspension/revocation and Business/Outlet closure.
+
+#### F14-A11 — MEDIUM — Identifier-change and verification edge cases need a complete invariant
+
+**Evidence:** The pending-candidate/atomic-claim flow is described, but the document does not fully state the invariant when a User changes/removes one of multiple identifiers, changes identifier type, or has only one verified identifier and a new destination is pending.
+
+**Risk:** An account could become login-ineligible unexpectedly, or a change could accidentally treat an unverified old/new destination as proof.
+
+**Required remediation:** State that a User must retain at least one individually verified login identifier at every completed state transition. A pending candidate is never login/recovery proof. Define whether removal is allowed, cross-type replacement rules, reauthentication to initiate/complete, old-destination notification and session revocation. If removing the only verified identifier is not supported in MVP, explicitly prohibit it.
+
+**Closure evidence:** Transition table and regression cases for email-only, phone-only, both verified, pending replacement, conflict, concurrent claim and attempted removal of last verified identifier.
+
+#### F14-A12 — LOW — Regression matrix does not trace every newly identified invariant to a named case
+
+**Evidence:** AUTH-T001–T160 gives broad coverage but does not explicitly name cases for exact submitted-identifier verification, phone-only recovery/step-up, security-hold lifecycle, reactivation authorization, closure data disposition, Unicode byte limits, device-marker theft/revocation or authentication-assurance freshness.
+
+**Risk:** Future implementation teams may interpret broad scenario labels differently and omit the critical edge cases identified by the audit.
+
+**Required remediation:** Add explicit test IDs and expected assertions for every remediated High/Medium finding; maintain a finding-to-test traceability matrix.
+
+**Closure evidence:** Every High/Medium finding maps to one or more uniquely named regression cases with positive and negative assertions.
+
+### 26.3 Cross-module consistency results
+
+**Passed at design level:**
+- Global User remains tenant-independent; no `business_id` is added.
+- F0.1.3 CORE-01 nullable email/phone and at-least-one-verified baseline is preserved as an inherited rule.
+- Global uniqueness and unverified identifier reservation remain intact.
+- No password/OTP/recovery/provider secret is placed in User profile fields.
+- Global authentication is explicitly separated from Business/Outlet authorization.
+- Current membership/Business/Outlet checks and stale role-claim rejection are retained.
+- Membership lifecycle, invitation, RBAC, platform support and offline-device credentials are separated into their designated future design boundaries.
+- UTC timestamp, shared PostgreSQL and short-transaction principles are not contradicted.
+- Implementation authorization gate remains closed.
+
+**Not passed / requires remediation:** the 12 findings in Section 26.2. No contradiction with the approved F0.1.3 schema was found that requires changing its locked core fields; the identified gaps can be addressed in F0.1.4's authentication policy and logical contracts, subject to owner approval where product trade-offs change.
+
+### 26.4 Audit disposition
+
+- Critical: 0
+- High: 4 — all require closure before owner design-closure approval.
+- Medium: 7 — all require closure or explicit owner-accepted deferral before checkpoint closure.
+- Low: 1 — add traceability or obtain explicit owner acceptance.
+- **Overall:** Audit not passed. F0.1.4 remains **Remediation Pending**.
+- No implementation, SQL, DDL, migrations, APIs, provider configuration, UI or deployment is authorized.
+- The recommendations in Sections 5–25 remain proposed until owner approval; this audit does not approve the underlying AUTH decisions.
+
+**Next action:** Prepare one consolidated remediation package for F14-A01–A12, resolve the login/verification/channel and closure/security-hold decisions, update the design and regression traceability, then repeat the consolidated audit. Do not split this into implementation tasks.
 
