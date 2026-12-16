@@ -71,7 +71,7 @@ The table is a working inventory derived from the locked Blueprint, Market Truth
 | F0.1.2 | Database architecture | **Approved / Closed** | F0.1.1 |
 | F0.1.3 | Core identity, Business, Membership, Outlet, Role/Permission catalogue and OutletAccess schema | **Approved / Closed** | F0.1.1 + F0.1.2; 196 design scenarios documented |
 | F0.1.4 | [Authentication & Account Lifecycle](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md) | **APPROVED / CLOSED — owner approval received 2026-12-16** | Owner formally approved F0.1.4 closure on 2026-12-16. AUTH-01–AUTH-18 have owner-approved dispositions; AUTH-08/09/10/13/15/16/17 were approved without amendment. Fresh consolidated audit §27.25 passed with F14-A13/F14-A14 resolved and zero open Critical/High/Medium/Low findings. Formal closure record is §27.26. AUTH-T001–T160 and AUTH-R01–R60 remain proposed scenarios, not executed tests. Authentication document commit `${au.result.commit_sha}`, blob `${au.result.content_sha}`; post-update fetch verified. F0.1.4 is design-closed; implementation not authorized. |
-| F0.1.5 | RBAC and authorization matrix: role-permission mapping, permission catalogue, business/outlet action matrix, object-level authorization | **Not Started** | Five centrally managed roles and catalogue constraints from F0.1.3 |
+| F0.1.5 | [RBAC & Authorization Matrix](./RBAC_AUTHORIZATION_MATRIX_DESIGN.md) | **In Progress — design draft prepared; RBAC-D01–D10 owner decisions pending** | Five centrally managed roles and catalogue constraints from F0.1.3; depends on F0.1.1–F0.1.4; 66 proposed regression scenarios documented, not executed; implementation not authorized. |
 | F0.1.6 | Invitation, membership lifecycle and ownership transfer: invite/accept/expiry, activation, suspension/revocation, transfer | **Not Started** | Depends on F0.1.3, F0.1.4 and F0.1.5; A09/A10/A11 contracts already constrain design |
 | F0.1.7 | Audit, idempotency, outbox/inbox and reliable event processing | **Not Started** | Required by F0.1.1–F0.1.3; audit schema explicitly deferred from F0.1.3 |
 | F0.1.8 | Platform support/admin access and operational security workflows | **Inventory Pending** | CORE-11 boundary approved; operational schema/workflow deferred |
@@ -158,8 +158,10 @@ Closing an individual design checkpoint does not satisfy this gate.
 
 **Last completed action:** F0.1.4 was formally closed with explicit owner approval on 2026-12-16. Closure evidence is recorded in AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md §27.26; fresh audit §27.25 passed with zero open findings. The authentication document was updated and re-fetched successfully. AUTH-T001–T160 and AUTH-R01–R60 remain proposed scenarios, not executed tests.
 
-**Next action:** Begin F0.1.5 — RBAC and Authorization Matrix as design-only work. First review this Master Index and the approved F0.1.1–F0.1.4 foundation contracts, then prepare the F0.1.5 scope/dependency/design plan for owner review. The project-wide implementation gate remains closed; no implementation, SQL, migrations, APIs, provider setup, test execution or deployment is authorized.
+**Last completed action:** F0.1.5 design scope was explicitly approved by the owner. The RBAC & Authorization Matrix design draft was created on `design/f0-1-5-rbac-authorization` at `7a3c8e6ecf85f7082c3dc97c7916191ec91c5c2e`. It defines the proposed permission catalogue, five-role mapping, Business/Outlet/object scope, decision algorithm, protected-action policy, cache/failure semantics and 66 proposed regression scenarios. Detailed owner decisions RBAC-D01–D10 remain pending; scenarios are not executed.
 
-**Current branch for this handover record:** `design/f0-1-4-auth-account-lifecycle`.
+**Next action:** Review RBAC_AUTHORIZATION_MATRIX_DESIGN.md §§20–22 and obtain explicit owner dispositions for RBAC-D01–D10. Incorporate any amendments, then perform a consolidated audit against F0.1.1–F0.1.4 and locked product baselines. The project-wide implementation gate remains closed; no code, SQL/DDL, migrations, APIs, services, UI, provider setup, test execution, deployment, merge or branch promotion is authorized.
 
-**Next chat should begin by reading this index, then F0.1.3, F0.1.2, F0.1.1, Blueprint and Market Truth before doing further design work.**
+**Current design branch:** `design/f0-1-5-rbac-authorization`.
+
+**Next chat should begin by reading this Master Index and RBAC_AUTHORIZATION_MATRIX_DESIGN.md, then consult the approved F0.1.1–F0.1.4 documents for any cross-module changes.**
