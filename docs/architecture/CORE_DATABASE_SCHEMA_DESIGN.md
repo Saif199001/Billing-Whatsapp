@@ -848,6 +848,25 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 
 **A11 design boundary.** These are approved schema and transaction contracts only. They do not create SQL, triggers, Django services/models, migrations, audit tables, APIs, cache code or database objects. Audit schema details remain in F0.1.7; A11 specifies required event contract and atomic integration.
 
+### FC-03 remediation — database-enforced OutletAccess scope invariant (OWNER APPROVED — OPTION A)
+
+**Invariant.** An active OutletAccess row (defined by `revoked_at IS NULL`) may exist only when its referenced BusinessMembership has `outlet_access_mode = SELECTED_OUTLETS`. An `ALL_OUTLETS` membership must have zero active OutletAccess rows. This is a cross-table invariant; a row-local CHECK constraint and the A05 composite foreign keys do not enforce it.
+
+**Database enforcement contract.** PostgreSQL-side enforcement must cover every write path, not only Django services:
+- A database trigger/constraint strategy validates active-grant INSERTs and relevant UPDATEs (including changes to `business_id`, `membership_id` or `revoked_at`) against the referenced membership's current scope. It rejects creation or retention of an active grant for an `ALL_OUTLETS` membership.
+- A complementary membership-scope enforcement path validates changes to `outlet_access_mode`. A transition to `ALL_OUTLETS` is accepted only when all active grants for that membership are revoked in the same transaction; otherwise the transaction is rejected. The approved A01 transition remains atomic: revoke/archive active grants and set the mode together.
+- Enforcement covers direct SQL and alternate application write paths under the ordinary runtime database principal. Runtime privileges must not permit disabling, replacing or bypassing the enforcement triggers/constraints; privileged maintenance remains a separately controlled deployment/operations action and must not be an ordinary tenant path.
+- The exact PostgreSQL mechanism (including immediate row-level trigger checks and/or deferred constraint-trigger final-state validation) is not selected as executable DDL here. The implementation spike must choose a Neon-compatible strategy that protects both sides of the relationship and validates final transaction state without weakening A01/A11.
+
+**Concurrency and transaction contract.** All grant creation and scope-mode transitions acquire locks in the established parent-first order: Business row first, then BusinessMembership row, followed by affected OutletAccess rows in deterministic UUID order. The grant path must lock/re-read the membership before deciding whether an active grant is allowed. The scope-transition path must use the same lock order, revoke all active grants before committing `ALL_OUTLETS`, and validate the final state. This shared serialization point prevents a concurrent grant from racing with a switch to `ALL_OUTLETS`. Any enforcement, audit or database error rolls back the complete transaction; retry, if required, retries the whole transaction only. This contract must be reconciled with A03/A11 lock ordering and verified under Neon PostgreSQL.
+
+**Authorization and cache contract.** The database invariant is integrity protection, not a replacement for request authorization. Application authorization continues to derive access from active Business, active membership, role permissions, `outlet_access_mode`, active same-Business Outlet and (for `SELECTED_OUTLETS`) an active grant. Any inconsistent state or enforcement failure denies access. Successful committed scope/grant changes invalidate or version authorization caches; cache state is never authoritative.
+
+**Implementation-spike gates.** Verify trigger coverage for INSERT/UPDATE on OutletAccess and scope changes on BusinessMembership; direct runtime-role writes; transaction ordering; concurrent grant-versus-mode-change attempts; deferred/final-state checks if used; trigger recursion/side effects; and rollback on injected failure. Confirm the chosen approach works on the actual Neon PostgreSQL version and is compatible with the Django data-access strategy. Do not assume a simple CHECK constraint can enforce this cross-table rule.
+
+**FC-03 boundary.** This is an approved design contract only. It does not create trigger SQL, constraints, Django services/models, migrations or database objects.
+
+
 
 ### A11 proposed regression scenarios (tests 121–150; design-only, not executed)
 
@@ -882,6 +901,18 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 149. System-initiated revocation records system source and reason; original grantor is not overwritten by revoking actor.
 150. Combined concurrent grant creation, membership/Outlet/Business lifecycle changes and cache invalidation cannot commit duplicate grants or restore stale access; lock ordering and whole-transaction rollback/retry are verified.
 
+151. A direct database INSERT of an active OutletAccess row for an `ALL_OUTLETS` membership is rejected by database enforcement.
+152. A direct database INSERT of an eligible active grant for a `SELECTED_OUTLETS` membership succeeds only when all A05/A11 eligibility and same-Business rules pass.
+153. Direct UPDATEs that change an active grant's business_id or membership_id cannot move it under an `ALL_OUTLETS` membership or bypass scope validation.
+154. A direct membership scope change to `ALL_OUTLETS` while active grants remain is rejected unless those grants are revoked in the same transaction.
+155. The approved `SELECTED_OUTLETS → ALL_OUTLETS` transition revokes all active grants and changes the mode atomically; injected failure rolls back both.
+156. A grant creation racing with a scope transition to `ALL_OUTLETS` serializes through the shared Business-then-membership lock order and cannot leave an active grant under `ALL_OUTLETS`.
+157. A scope transition racing with direct runtime-role grant insertion cannot commit an invalid final state.
+158. Runtime database privileges cannot disable, replace or bypass the scope-enforcement mechanism through ordinary tenant/application paths.
+159. Trigger/constraint enforcement failure, including a deferred final-state validation failure where used, rolls back the complete transaction and denies access.
+160. Enforcement strategy is verified against the deployed Neon PostgreSQL version and Django data-access path; cache invalidation/versioning follows successful commit only.
+
+
 ## 16. Open decisions requiring owner review
 
 | ID | Decision | Draft recommendation |
@@ -912,6 +943,7 @@ Scenarios 22–23 are future RLS acceptance requirements, not tests claimed as e
 | A11-F06 | Grant creation eligibility/atomicity | **OWNER APPROVED:** validate active Business, active selected-scope membership, active same-Business Outlet, active authorized grantor and duplicate absence in one transaction; audit and grant commit atomically |
 | A11-F07 | Grant timestamp/state integrity | **OWNER APPROVED — OPTION B:** immutable DB-generated created_at; trusted revoked_at with ordering; idempotent revocation; revoked rows cannot be reactivated |
 | A11-F08 | Grant audit/grantor policy | **OWNER APPROVED — OPTION B:** immutable grant/revoke audit events; normal user grants require grantor membership; system revocation records source/reason; audit failure rolls back mutation |
+| FC-03 | ALL_OUTLETS active-grant enforcement | **OWNER APPROVED — OPTION A:** database-enforced cross-table invariant rejects active OutletAccess rows for ALL_OUTLETS memberships across direct/alternate write paths; complementary scope-transition enforcement, shared Business-then-membership lock order, atomic revocation, fail-closed authorization and Neon implementation-spike verification; tests 151–160 documented |
 | CORE-11 | Platform staff access | **OWNER APPROVED — OPTION A:** separate explicit, time-bounded, purpose-bound and audited support access; no implicit tenant bypass or normal tenant membership grant |
 | CORE-12 | Business code | **OWNER APPROVED — OPTION A:** optional human-readable reference; no global uniqueness in MVP; any future uniqueness scope requires a separately defined issuing policy |
 
@@ -945,6 +977,7 @@ Current product needs owner/admin/manager/cashier/viewer access, not proven mult
 | A09 | Option A — current-state BusinessMembership timestamps: immutable first-activation joined_at, latest last_activated_at, current suspended_at/revoked_at, immutable DB-generated created_at, DB-managed updated_at; explicit status/timestamp matrix; atomic trusted transitions; prior lifecycle events retained in separate immutable audit history. | Approved by owner on 2026-12-16 |
 | A10 | Option A — explicit Business and Outlet lifecycle state machines; remove deleted_at from both core schemas; Business status gates Outlet operability without mutating child status; controlled reactivation; explicit lifecycle authorization, parent-first transaction locks, race-safe operational writes, cache invalidation and immutable lifecycle audit-event integration. | Approved by owner on 2026-12-16 |
 | A11-F01–F08 | Options B for F01–F05, F07–F08 and approved recommendation for F06 — partial unique active-grant index; immutable new-row regrant history; atomic grant revocation on Outlet inactivation/closure and membership suspension/revocation; preserve grants on Business suspension but revoke on closure; transactionally validate grant eligibility; trusted immutable timestamps; immutable atomic grant/revoke audit events and grantor/system-actor rules. | Approved by owner on 2026-12-16 |
+| FC-03 | Option A — database-enforced cross-table invariant: active OutletAccess grants are permitted only for SELECTED_OUTLETS memberships; database enforcement covers grant INSERT/UPDATE and membership scope changes across ordinary direct/alternate write paths; scope changes and grant revocations are atomic; Business-then-membership lock ordering serializes concurrent operations; fail closed; verify exact Neon PostgreSQL/Django mechanism in implementation spike; tests 151–160 documented. | Approved by owner on 2026-12-16 |
 | CORE-11 | Option A — platform staff/support access is separate from tenant membership, explicit, purpose-bound, time-bounded and audited; no implicit tenant bypass. Detailed support workflow and audit schema remain deferred to a dedicated design. | Approved by owner on 2026-12-15 |
 | CORE-12 | Option A — Business Code is optional and not globally unique in MVP; UUID remains the authoritative identity; any future uniqueness scope requires a separately reviewed issuing policy. | Approved by owner on 2026-12-15 |
 
@@ -975,6 +1008,7 @@ F0.1.3 can be design-approved only when:
 - A09 membership lifecycle timestamps are consistent with every supported status: first activation is preserved separately from latest activation; current suspension/revocation timestamps match current status; creation/join timestamps are immutable; updated_at and lifecycle timestamps are DB-managed; status/timestamp checks and atomic transition/audit integration are specified;
 - A10 Business and Outlet transition matrices, parent/child operability rules, deleted_at removal, explicit lifecycle authorization, transactional locking/race protection, cache invalidation and immutable audit-event integration are specified;
 - A11 OutletAccess rules are complete: partial unique active-grant index; immutable new-row regrant history; atomic revocation on Outlet inactivation/closure and membership suspension/revocation; Business suspension preserves but denies grants while closure revokes them; grant creation eligibility and transaction/lock ordering are defined; trusted timestamp/state integrity and immutable atomic grant/revoke audit events are specified; regression scenarios 121–150 are documented;
+- FC-03 scope enforcement is complete at design level: database-side cross-table enforcement covers active OutletAccess grant INSERT/UPDATE and BusinessMembership scope changes across ordinary direct/alternate write paths; ALL_OUTLETS cannot retain active grants; scope transition/revocation is atomic; shared Business-then-membership lock order prevents concurrent bypass; fail-closed behavior and Neon/Django implementation-spike gates are specified; regression scenarios 151–160 are documented;
 - CORE-01 through CORE-12 are resolved or explicitly deferred;
 - final document is updated with owner approval and verified from GitHub.
 
