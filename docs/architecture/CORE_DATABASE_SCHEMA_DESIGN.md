@@ -394,11 +394,14 @@ The previously approved CORE-02 uniqueness decision is implemented in this desig
 
 Both constraints are global across the `accounts_user` table, not tenant-scoped. Unverified identifiers reserve their values, and inactive User records retain their identifiers. The database indexes are the final concurrency-safe authority; pre-save checks are only a user-friendly early validation and cannot replace them.
 
-Identifier-change safety belongs to the authentication design: store a pending candidate separately from the current verified value, verify the candidate, then atomically claim it by updating the User row. If another account claims it first, the database constraint rejects the update and the current identifier remains unchanged. Pending values are not part of this core User schema. No verification state, OTP, or pending-change table is added by this checkpoint.\n\n## 9. Uniqueness, checks and lifecycle
+Identifier-change safety belongs to the authentication design: store a pending candidate separately from the current verified value, verify the candidate, then atomically claim it by updating the User row. If another account claims it first, the database constraint rejects the update and the current identifier remains unchanged. Pending values are not part of this core User schema. No verification state, OTP, or pending-change table is added by this checkpoint.
+
+## 9. Uniqueness, checks and lifecycle
 
 | Entity | Constraint | Proposed scope |
 |---|---|---|
-| User | Email uniqueness | PostgreSQL unique index on `LOWER(email)` with `WHERE email IS NOT NULL`; canonical trimmed/case-folded storage; global across all Users |\n| User | Phone uniqueness | PostgreSQL unique index on `phone_e164` with `WHERE phone_e164 IS NOT NULL`; E.164 canonical storage; global across all Users |
+| User | Email uniqueness | PostgreSQL unique index on `LOWER(email)` with `WHERE email IS NOT NULL`; canonical trimmed/case-folded storage; global across all Users |
+| User | Phone uniqueness | PostgreSQL unique index on `phone_e164` with `WHERE phone_e164 IS NOT NULL`; E.164 canonical storage; global across all Users |
 | Business | business_code | Optional; no global uniqueness in MVP; any future scoped uniqueness requires a separately approved issuing policy |
 | BusinessMembership | (business_id, user_id) | Unique |
 | BusinessMembership | (business_id, id) | Explicit UNIQUE parent key required by A05 same-Business composite FKs; in addition to the UUID primary key |
