@@ -735,7 +735,15 @@ Business must not be left ownerless due to a partial workflow. Per CORE-10 Optio
 32. Switching `ALL_OUTLETS` to `SELECTED_OUTLETS` and creating grants is atomic; a zero-grant selected scope denies all outlets.
 33. Active OutletAccess grants under `ALL_OUTLETS` are rejected; inconsistent scope state fails closed.
 34. Concurrent scope changes/grant revocations cannot create an authorization state that broadens access unexpectedly.
-35. Scope-mode changes invalidate or version cached authorization decisions; stale broad access cannot survive a restriction.\n36. Email uniqueness is case-insensitive: two distinct Users cannot store email values that compare equal under `LOWER(email)`.\n37. Phone uniqueness is global for non-NULL E.164 values, including across different Businesses.\n38. Multiple Users may have NULL email and/or NULL phone without conflict.\n39. Concurrent attempts to assign the same canonical email or E.164 phone result in at most one successful commit; the database unique index rejects the loser.\n40. An unverified email or phone still reserves its value and cannot be assigned to another User.\n41. Deactivating a User does not release its email or phone for reuse.\n42. A pending email/phone change cannot overwrite an existing verified identifier before the new identifier is verified; the authentication workflow must preserve the old value on failure or expiry.\n43. Application validation maps database uniqueness conflicts to a controlled response and does not expose raw database errors.
+35. Scope-mode changes invalidate or version cached authorization decisions; stale broad access cannot survive a restriction.
+36. Email uniqueness is case-insensitive: two distinct Users cannot store email values that compare equal under `LOWER(email)`.
+37. Phone uniqueness is global for non-NULL E.164 values, including across different Businesses.
+38. Multiple Users may have NULL email and/or NULL phone without conflict.
+39. Concurrent attempts to assign the same canonical email or E.164 phone result in at most one successful commit; the database unique index rejects the loser.
+40. An unverified email or phone still reserves its value and cannot be assigned to another User.
+41. Deactivating a User does not release its email or phone for reuse.
+42. A pending email/phone change cannot overwrite an existing verified identifier before the new identifier is verified; the authentication workflow must preserve the old value on failure or expiry.
+43. Application validation maps database uniqueness conflicts to a controlled response and does not expose raw database errors.
 44. A03: an active Business cannot commit without at least one active membership whose User and Owner Role are also active.
 45. A03: a last qualifying Owner cannot be revoked, suspended, downgraded, reassigned or deactivated unless another qualifying Owner is established in the same transaction.
 46. A03: an ownership transfer validates same-Business membership and active User/Role, assigns the incoming Owner first, and commits atomically.
