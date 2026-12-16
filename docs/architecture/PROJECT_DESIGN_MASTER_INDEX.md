@@ -70,7 +70,7 @@ The table is a working inventory derived from the locked Blueprint, Market Truth
 | F0.1.1 | Multi-tenant security, isolation and scalability | **Approved / Closed** | Foundation baseline |
 | F0.1.2 | Database architecture | **Approved / Closed** | F0.1.1 |
 | F0.1.3 | Core identity, Business, Membership, Outlet, Role/Permission catalogue and OutletAccess schema | **Approved / Closed** | F0.1.1 + F0.1.2; 196 design scenarios documented |
-| F0.1.4 | [Authentication & Account Lifecycle](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md) | **In Progress — inventory audit complete; owner scope review pending** | Branch: `design/f0-1-4-auth-account-lifecycle`; uses global User from F0.1.3; AUTH-01–AUTH-18 decisions remain open |
+| F0.1.4 | [Authentication & Account Lifecycle](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md) | **Design candidate complete — consolidated owner decision review pending** | Scope and AUTH-01–AUTH-18 areas approved on 2026-12-16; recommendations documented, not yet decision-approved; branch: `design/f0-1-4-auth-account-lifecycle`; implementation not authorized |
 | F0.1.5 | RBAC and authorization matrix: role-permission mapping, permission catalogue, business/outlet action matrix, object-level authorization | **Not Started** | Five centrally managed roles and catalogue constraints from F0.1.3 |
 | F0.1.6 | Invitation, membership lifecycle and ownership transfer: invite/accept/expiry, activation, suspension/revocation, transfer | **Not Started** | Depends on F0.1.3, F0.1.4 and F0.1.5; A09/A10/A11 contracts already constrain design |
 | F0.1.7 | Audit, idempotency, outbox/inbox and reliable event processing | **Not Started** | Required by F0.1.1–F0.1.3; audit schema explicitly deferred from F0.1.3 |
@@ -156,10 +156,10 @@ Closing an individual design checkpoint does not satisfy this gate.
 
 ## 9. Exact handover / next action
 
-**Last completed action:** F0.1.3 final consolidated closure audit passed with correction; owner approved closure on 2026-12-16; closure status was written to GitHub and verified. F0.1.4 repository inventory audit and initial scope/decision-register draft are now recorded on `design/f0-1-4-auth-account-lifecycle`.
+**Last completed action:** F0.1.3 final consolidated closure audit passed with correction; owner approved closure on 2026-12-16. F0.1.4 scope and AUTH-01–AUTH-18 decision areas were approved on 2026-12-16. A complete design candidate was added to [AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md), covering recommended authentication architecture, all 18 decisions, registration/verification, password and OTP policy, sessions, recovery, identifier changes, account lifecycle, API contracts, security events, threats, concurrency, cross-module dependencies and 160 proposed regression scenarios.
 
-**Next action:** Review and approve/amend the F0.1.4 scope and decision areas in [AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md). Then prepare consolidated design recommendations for AUTH-01–AUTH-18 and the security regression matrix. No implementation, SQL, migrations, APIs or UI. The overall checkpoint inventory and sequence remain provisional until the dependency review and owner approval.
+**Next action:** Owner reviews and approves/amends the consolidated AUTH-01–AUTH-18 recommendations. Then conduct a consolidated design audit, remediate findings, verify both documents and request final F0.1.4 design closure approval. No implementation, SQL, migrations, APIs, UI, provider setup or deployment. The overall checkpoint inventory and sequence remain provisional until dependency review and owner approval.
 
-**Current branch for this handover record:** `design/f0-1-3-core-database-schema`.
+**Current branch for this handover record:** `design/f0-1-4-auth-account-lifecycle`.
 
 **Next chat should begin by reading this index, then F0.1.3, F0.1.2, F0.1.1, Blueprint and Market Truth before doing further design work.**
