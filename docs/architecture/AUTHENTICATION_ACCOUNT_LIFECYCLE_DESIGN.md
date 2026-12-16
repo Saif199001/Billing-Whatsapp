@@ -1290,3 +1290,22 @@ Deferred:
 Until a deferred capability is designed and authorized, it remains unavailable; no insecure fallback is permitted.
 
 **Implementation-readiness checklist:** identifier rules, lifecycle transitions, API semantics, session/assurance rules, abuse controls, concurrency/failure behavior, audit/notification events, retention boundaries, cross-module contracts and named regression assertions are specified above. Implementation remains prohibited by the project-wide gate. No test execution is claimed.
+
+
+### 27.15 outstanding owner decisions before F0.1.4 closure
+
+The owner-approved remediation decisions above resolve the selected channel, password-bound and closure/retention directions. They do not silently approve every original AUTH-01–AUTH-18 recommendation. The following decision areas remain explicitly open for owner review before F0.1.4 can be declared fully design-closed:
+
+| Decision | Current proposed direction in this document | Status |
+|---|---|---|
+| AUTH-08 Session model | Opaque random access/refresh credentials backed by authoritative server-side session records; store only protected digests; rotating refresh | Owner approval pending |
+| AUTH-09 Session lifetime | 15-minute access; 7-day refresh idle; 30-day refresh absolute; rotate on use; revoke token family on replay | Owner approval pending; production validation also required |
+| AUTH-10 Account lifecycle authority | User.is_active remains enabled/disabled authority; separate lifecycle and security-hold records; no competing enabled boolean | Owner approval pending; consistent with inherited F0.1.3 fields |
+| AUTH-13 MFA/passkeys/OAuth | No OAuth, passkeys or TOTP in MVP; retain extension points; email/password plus risk-based email OTP | Owner approval pending |
+| AUTH-15 Security notifications | Email notifications for new login/device, password reset/change, identifier change, session revocation and account-state changes; no secrets in messages | Owner approval pending |
+| AUTH-16 Audit and retention | Structured, minimized security event contract in F0.1.4; durable storage/outbox mechanics in F0.1.7; retention schedule subject to legal/compliance review | Owner approval pending for F0.1.4 event semantics; detailed retention deferred |
+| AUTH-17 Device/session visibility | User-visible session inventory with coarse device label, created/last-seen, approximate IP metadata and revocation; no invasive fingerprinting | Owner approval pending |
+
+These are not additional F14-A01–A12 findings and must not be reported as if the remediation package failed. They are remaining owner decisions required to complete the full AUTH-01–AUTH-18 design scope. The proposed defaults are not locked merely by appearing in this table.
+
+**Next owner gate:** Present the seven decisions together with concise trade-offs and request explicit approve/amend/defer decisions. Then update the complete design and repeat the consolidated audit. Until those decisions and the audit are complete, F0.1.4 remains open and F0.1.5 must not start.
