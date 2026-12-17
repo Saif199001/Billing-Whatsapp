@@ -801,7 +801,7 @@ The scope approval authorizes preparation of this design; it does not automatica
 
 | Decision ID | Proposed default | Decision needed |
 |---|---|---|
-| RBAC-D01 | Approve exact permission catalogue and immutable code semantics in §6 | Confirm initial permission surface |
+| RBAC-D01 | **APPROVED by owner on 2026-12-17 — exactly as proposed.** Exact permission catalogue and immutable code semantics in §5–§6 are accepted without amendment. | Locked; no open question |
 | RBAC-D02 | Approve exact Owner/Admin/Manager/Cashier/Viewer mapping in §§7–8 | Confirm role privilege boundaries |
 | RBAC-D03 | Owner only for void/refund/inventory/export/customer-merge approvals; maker cannot approve own request | Confirm maker-checker and sole-Owner behavior |
 | RBAC-D04 | Admin may manage memberships/roles/outlet scopes but cannot assign Owner role, demote/remove last Owner or transfer ownership | Confirm delegated administration boundary |
@@ -813,6 +813,15 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D10 | Business-wide reports are governed by report-specific permissions; Outlet scope filters only where report is operationally Outlet-scoped | Confirm cross-Outlet reporting semantics |
 
 No decision is silently treated as owner-approved. Any requested amendment must be incorporated, cross-checked against F0.1.1–F0.1.4 and regression scenarios before closure.
+
+### 20.1 Owner decision record — RBAC-D01
+
+- **Disposition:** APPROVED / LOCKED.
+- **Date:** 2026-12-17.
+- **Owner instruction:** “I approve RBAC-D01 exactly as proposed.”
+- **Accepted scope:** Initial permission catalogue and immutable permission-code semantics, including centrally managed permissions, reserved retired codes, inactive-permission deny behavior, no tenant-created permissions/custom role mappings, controlled catalogue releases, and fail-closed handling of unknown codes.
+- **Amendments:** None.
+- **Implementation authorization:** Not granted; project-wide implementation gate remains NOT AUTHORIZED.
 
 ## 21. Consolidated audit checklist
 
