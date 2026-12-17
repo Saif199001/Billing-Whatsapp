@@ -323,7 +323,8 @@ Legend:
 | Refund request | A | S | S | S | — |
 | Refund approval | A | — | — | — | — |
 | Customers read/create/update | A | S | S | S | R |
-| Customer merge request/approval | A | S | S | — | — |
+| Customer merge request | A | S | S | — | — |
+| Customer merge approval | A | — | — | — | — |
 | Consent read/manage | A | S | S | S | R |
 | Inventory read/configure/adjust request | A | S | S | — | R |
 | Inventory adjustment approval | A | — | — | — | — |
@@ -371,7 +372,7 @@ Admin receives:
 - Catalog/pricing: all read/create/update/archive and pricing read/update codes
 - Orders/KOT: `orders.read`, `orders.create`, `orders.update`, `orders.discount.apply`, `orders.void.request`, `kot.read`, `kot.update_status`
 - Payments: `payments.read`, `payments.record`, `payments.reconcile`, `payments.refund.request`
-- Customers/consent: all customer read/create/update/merge request/merge approve codes; `consent.read`, `consent.manage`
+- Customers/consent: `customers.read`, `customers.create`, `customers.update`, `customers.merge.request`; `consent.read`, `consent.manage`. Customer merge approval is Owner-only.
 - Inventory: `inventory.read`, `inventory.configure`, `inventory.adjust.request`
 - Campaigns/engagement: `campaigns.read`, `campaigns.create`, `campaigns.update`, `campaigns.approve`, `campaigns.execute`, `engagement.read`
 - Reports/exports: `reports.read`, `reports.financial.read`, `reports.customer.read`, `data.export.request`
@@ -802,7 +803,7 @@ The scope approval authorizes preparation of this design; it does not automatica
 | Decision ID | Proposed default | Decision needed |
 |---|---|---|
 | RBAC-D01 | **APPROVED by owner on 2026-12-17 — exactly as proposed.** Exact permission catalogue and immutable code semantics in §5–§6 are accepted without amendment. | Locked; no open question |
-| RBAC-D02 | Approve exact Owner/Admin/Manager/Cashier/Viewer mapping in §§7–8 | Confirm role privilege boundaries |
+| RBAC-D02 | **APPROVED by owner on 2026-12-17.** Exact five-role mapping in §§7–8 is accepted, with customer merge approval restricted to Owner only. | Locked; no open question |
 | RBAC-D03 | Owner only for void/refund/inventory/export/customer-merge approvals; maker cannot approve own request | Confirm maker-checker and sole-Owner behavior |
 | RBAC-D04 | Admin may manage memberships/roles/outlet scopes but cannot assign Owner role, demote/remove last Owner or transfer ownership | Confirm delegated administration boundary |
 | RBAC-D05 | Admin may close/deactivate Outlets; only Owner may suspend/close Business or transfer ownership | Confirm lifecycle authority |
@@ -813,6 +814,16 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D10 | Business-wide reports are governed by report-specific permissions; Outlet scope filters only where report is operationally Outlet-scoped | Confirm cross-Outlet reporting semantics |
 
 No decision is silently treated as owner-approved. Any requested amendment must be incorporated, cross-checked against F0.1.1–F0.1.4 and regression scenarios before closure.
+
+### 20.2 Owner decision record — RBAC-D02
+
+- **Disposition:** APPROVED / LOCKED.
+- **Date:** 2026-12-17.
+- **Owner instruction:** “I approve the proposed five-role permission matrix, with customer merge approval restricted to Owner only.”
+- **Accepted scope:** Exact Owner/Admin/Manager/Cashier/Viewer permission boundaries in §§7–8.
+- **Clarification locked:** Admin and Manager may request customer merges where mapped; only Owner may approve customer merges. The summary matrix and exact Admin mapping reflect this separation.
+- **Amendments:** Customer merge approval removed from Admin; matrix split into request and approval rows.
+- **Implementation authorization:** Not granted; project-wide implementation gate remains NOT AUTHORIZED.
 
 ### 20.1 Owner decision record — RBAC-D01
 
