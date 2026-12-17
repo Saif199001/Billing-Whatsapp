@@ -500,7 +500,7 @@ The proposed MVP separates the following requests from approvals:
 - Protected data export: request vs approve.
 - Customer merge: request vs approve.
 
-Only Owner receives these approval permissions in the proposed matrix. Admin and Manager may request selected actions but cannot approve their own request. Owner approval still requires the domain workflow to validate the actor is not the requester. Where the owner is the only eligible approver, the domain checkpoint must explicitly decide whether a narrowly defined owner self-approval exception is acceptable; until then, the safe default is deny and escalate to a documented alternative process. This avoids silently inventing a bypass.
+Only Owner receives these approval permissions. Admin and Manager may request selected actions but cannot approve any protected request. No requester may approve their own request, regardless of role. The approver must be a distinct, currently eligible Owner, and the workflow must revalidate requester identity, approver identity, request state/version, subject and bound amount/state at approval time. There is no Admin/Manager fallback and no self-approval exception. If the sole eligible Owner is also the requester, the request remains pending or may be safely cancelled; the protected action must not execute unless another eligible Owner becomes available and independently approves it. A pending request is not an authorization to perform the protected action.
 
 ### 10.2 Role assignment and protected membership rules
 
@@ -770,6 +770,7 @@ The following are design acceptance scenarios. They are not implemented or execu
 | RBAC-T046 | User requests void with request permission | Create pending request only |
 | RBAC-T047 | Requester attempts to approve own void | Deny |
 | RBAC-T048 | Refund requester attempts own approval | Deny |
+| RBAC-T067 | Sole eligible Owner is the requester of a protected action | Keep request pending or safely cancel; no self-approval, Admin/Manager fallback or protected execution |
 | RBAC-T049 | Owner attempts last-Owner suspension/revocation/demotion | Deny |
 | RBAC-T050 | Ownership transfer races with another Owner mutation | At least one active Owner remains atomically |
 | RBAC-T051 | Discount exceeds domain limit despite permission | Deny or require protected approval per F0.6 |
@@ -804,7 +805,7 @@ The scope approval authorizes preparation of this design; it does not automatica
 |---|---|---|
 | RBAC-D01 | **APPROVED by owner on 2026-12-17 — exactly as proposed.** Exact permission catalogue and immutable code semantics in §5–§6 are accepted without amendment. | Locked; no open question |
 | RBAC-D02 | **APPROVED by owner on 2026-12-17.** Exact five-role mapping in §§7–8 is accepted, with customer merge approval restricted to Owner only. | Locked; no open question |
-| RBAC-D03 | Owner only for void/refund/inventory/export/customer-merge approvals; maker cannot approve own request | Confirm maker-checker and sole-Owner behavior |
+| RBAC-D03 | **APPROVED by owner on 2026-12-17.** Strict Owner-only maker-checker; requester cannot approve own request; no sole-Owner self-approval or Admin/Manager fallback. | Locked; no open question |
 | RBAC-D04 | Admin may manage memberships/roles/outlet scopes but cannot assign Owner role, demote/remove last Owner or transfer ownership | Confirm delegated administration boundary |
 | RBAC-D05 | Admin may close/deactivate Outlets; only Owner may suspend/close Business or transfer ownership | Confirm lifecycle authority |
 | RBAC-D06 | Cashier may request void/refund but cannot approve; discount limits remain domain-defined | Confirm frontline authority |
@@ -814,6 +815,16 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D10 | Business-wide reports are governed by report-specific permissions; Outlet scope filters only where report is operationally Outlet-scoped | Confirm cross-Outlet reporting semantics |
 
 No decision is silently treated as owner-approved. Any requested amendment must be incorporated, cross-checked against F0.1.1–F0.1.4 and regression scenarios before closure.
+
+### 20.3 Owner decision record — RBAC-D03
+
+- **Disposition:** APPROVED / LOCKED.
+- **Date:** 2026-12-17.
+- **Owner instruction:** “I approve strict Owner-only maker-checker. A requester cannot approve their own protected request. If the sole Owner is the requester, no self-approval or Admin/Manager fallback is allowed; the request remains pending or is safely cancelled, and the protected action does not execute without another eligible Owner.”
+- **Accepted scope:** Owner-only approval for protected void, refund, inventory adjustment, protected data export and customer-merge requests; requester/approver must be distinct; no Admin/Manager fallback; sole-Owner requester leaves the request pending or safely cancelled and the protected action unexecuted until another eligible Owner independently approves.
+- **Operational guardrail:** A pending request does not authorize execution. Approval must revalidate the bound request and current approver eligibility.
+- **Amendments:** §10.1 and the approval register updated to remove the undecided self-approval exception/escalation wording.
+- **Implementation authorization:** Not granted; project-wide implementation gate remains NOT AUTHORIZED.
 
 ### 20.2 Owner decision record — RBAC-D02
 
