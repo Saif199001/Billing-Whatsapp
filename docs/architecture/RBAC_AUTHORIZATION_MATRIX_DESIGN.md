@@ -743,6 +743,8 @@ The following are design acceptance scenarios. They are not implemented or execu
 | RBAC-T029 | Admin attempts refund approval | Deny |
 | RBAC-T030 | Manager attempts void approval | Deny |
 | RBAC-T031 | Caller attempts to grant self a higher role | Deny |
+| RBAC-T068 | Admin attempts to assign Owner role or mutate an Owner membership | Deny |
+| RBAC-T069 | Admin attempts to elevate their own role | Deny |
 | RBAC-T032 | Caller attempts to grant self broader Outlet scope | Deny |
 | RBAC-T033 | Tenant role attempts platform support access | Deny |
 
@@ -806,7 +808,7 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D01 | **APPROVED by owner on 2026-12-17 — exactly as proposed.** Exact permission catalogue and immutable code semantics in §5–§6 are accepted without amendment. | Locked; no open question |
 | RBAC-D02 | **APPROVED by owner on 2026-12-17.** Exact five-role mapping in §§7–8 is accepted, with customer merge approval restricted to Owner only. | Locked; no open question |
 | RBAC-D03 | **APPROVED by owner on 2026-12-17.** Strict Owner-only maker-checker; requester cannot approve own request; no sole-Owner self-approval or Admin/Manager fallback. | Locked; no open question |
-| RBAC-D04 | Admin may manage memberships/roles/outlet scopes but cannot assign Owner role, demote/remove last Owner or transfer ownership | Confirm delegated administration boundary |
+| RBAC-D04 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Admin may manage eligible non-Owner memberships and assign only Admin/Manager/Cashier/Viewer; cannot assign Owner or mutate Owner memberships; cannot self-elevate. | Locked; no open question |
 | RBAC-D05 | Admin may close/deactivate Outlets; only Owner may suspend/close Business or transfer ownership | Confirm lifecycle authority |
 | RBAC-D06 | Cashier may request void/refund but cannot approve; discount limits remain domain-defined | Confirm frontline authority |
 | RBAC-D07 | Viewer may see customer read and customer reports but cannot export; privacy filtering remains mandatory | Confirm customer data visibility |
@@ -815,6 +817,15 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D10 | Business-wide reports are governed by report-specific permissions; Outlet scope filters only where report is operationally Outlet-scoped | Confirm cross-Outlet reporting semantics |
 
 No decision is silently treated as owner-approved. Any requested amendment must be incorporated, cross-checked against F0.1.1–F0.1.4 and regression scenarios before closure.
+
+### 20.4 Owner decision record — RBAC-D04
+
+- **Disposition:** APPROVED / LOCKED.
+- **Date:** 2026-12-20.
+- **Owner instruction:** “Ha mai RBAC-D04 ko exactly as proposed appprove karta hoo.”
+- **Accepted scope:** Admin may invite, update, suspend and revoke eligible non-Owner memberships subject to lifecycle and same-Business rules; Admin may assign only Admin, Manager, Cashier or Viewer roles; Admin cannot assign Owner, or suspend, revoke, demote or otherwise modify an Owner membership; Admin cannot elevate their own role. Owner-role assignment and ownership changes remain Owner-controlled workflows. The last-active-Owner invariant remains mandatory.
+- **Amendments:** None; proposal accepted exactly as presented.
+- **Implementation authorization:** Not granted; project-wide implementation gate remains NOT AUTHORIZED.
 
 ### 20.3 Owner decision record — RBAC-D03
 
