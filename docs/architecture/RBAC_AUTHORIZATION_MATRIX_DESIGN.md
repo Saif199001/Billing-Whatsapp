@@ -163,7 +163,7 @@ Examples:
 
 ## 6. MVP permission catalogue
 
-The following is the proposed complete initial catalogue for the product capabilities identified in Blueprint v1.0. A domain marked deferred is not granted merely because its code is reserved here; the corresponding product module must define its final object and lifecycle contracts before implementation.
+The following is the approved complete initial catalogue for the product capabilities identified in Blueprint v1.0. A domain marked deferred is not granted merely because its code is reserved here; the corresponding product module must define its final object and lifecycle contracts before implementation.
 
 ### 6.1 Business and settings
 
@@ -352,7 +352,7 @@ Legend:
 
 ## 8. Approved exact RolePermission mapping
 
-This section is the authoritative proposed mapping. Each code not listed for a role is denied. The mapping is centralized reference data and must be version-controlled.
+This section is the authoritative approved mapping. Each code not listed for a role is denied. The mapping is centralized reference data and must be version-controlled.
 
 ### 8.1 Owner
 
@@ -993,6 +993,30 @@ Before owner closure, the design audit must verify:
 - All 78 scenarios are traceable to permissions, invariants and failure modes.
 - No tests are claimed executed unless a later authorized implementation phase actually runs them.
 
+### 21.1 Fresh consolidated design audit — PASSED (2026-12-20)
+
+**Audit result:** **PASSED — 0 open Critical, High, Medium or Low findings.**  
+**Audit scope:** Current F0.1.5 RBAC design, all RBAC-D01–D10 owner decisions, the approved F0.1.1 tenant-isolation design, F0.1.2 database architecture, F0.1.3 core schema, F0.1.4 authentication/account-lifecycle design, and locked Blueprint v1.0 / Market Truth v1.0.  
+**Audit method:** Cross-document contract review and document consistency/traceability checks. No application code, SQL, DDL, migrations, provider calls, database changes or executable tests were run.
+
+**Verified outcomes:**
+- Business remains the tenant root; global User and same-Business BusinessMembership resolution remain authoritative.
+- Five centrally managed roles and explicit permission-code mappings align with F0.1.3's direct membership role and global catalogue model.
+- Owner-only protected approvals, requester/approver separation, Admin target-role restrictions and last-active-Owner protections remain consistent with F0.1.3.
+- ALL_OUTLETS / SELECTED_OUTLETS behavior, selected-empty denial, same-Business Outlet grants and atomic grant lifecycle remain aligned with F0.1.3 A01/A11.
+- Fail-closed authorization and cache freshness preserve F0.1.1/F0.1.4 tenant and session revocation boundaries.
+- D09 action-bound step-up aligns with F0.1.4's email-only, purpose-bound, single-use assurance contract; RBAC and domain validation remain independent mandatory gates.
+- D10 report-specific permission, operational Outlet filtering, aggregate-only Business-wide access and privacy restrictions align with the Blueprint and Market Truth privacy/data-portability principles.
+- RBAC-T001–T088 provide proposed traceability for the approved policy set, including D09 and D10.
+
+**Regression execution status:** RBAC-T001–T088 are documented proposed scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
+
+**Audit disposition:** No design findings remain open. F0.1.5 is ready to be submitted for explicit owner approval of formal checkpoint closure. The Project Design Master Index must be updated only after that closure approval and verified on the current design branch.
+
+**Implementation authorization:** NOT AUTHORIZED. This audit and the ten design-decision approvals do not authorize implementation or project branch promotion.
+
+---
+
 ## 22. F0.1.5 completion criteria
 
 F0.1.5 may be submitted for closure only when:
@@ -1007,10 +1031,10 @@ F0.1.5 may be submitted for closure only when:
 
 ## 23. Current status and implementation gate
 
-**F0.1.5 status:** RBAC-D01–D10 owner decisions approved/locked; consolidated design audit and formal checkpoint closure are pending.
+**F0.1.5 status:** RBAC-D01–D10 owner decisions approved/locked; consolidated design audit PASSED; formal checkpoint-closure approval pending.
 
 **Proposed regression suite:** RBAC-T001–T078 documented; not executed.
 
 **Implementation gate:** NOT AUTHORIZED. The project-wide design-first rule remains binding. No code, SQL/DDL, migrations, database changes, APIs, services, middleware, UI, RLS activation, provider configuration, test execution, deployment, merge or branch promotion is authorized by this document or by approval of its design scope.
 
-**Next action:** Perform a fresh consolidated design audit against F0.1.1–F0.1.4 and the locked Blueprint/Market Truth; remediate findings before submitting F0.1.5 for formal owner closure.
+**Next action:** Obtain explicit owner approval for formal F0.1.5 checkpoint closure, then update and verify the Project Design Master Index.
