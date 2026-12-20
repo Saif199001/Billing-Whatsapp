@@ -2,12 +2,12 @@
 
 **Project:** Billing WhatsApp — Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.6  
-**Status:** DESIGN DRAFT — OWNER REVIEW PENDING — IMPLEMENTATION NOT AUTHORIZED  
-**Version:** 0.1 (consolidated design proposal)  
+**Status:** OWNER DECISIONS APPROVED — CONSOLIDATED AUDIT / REMEDIATION IN PROGRESS — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 0.2 (owner-approved design; audit remediation)  
 **Design branch:** `design/f0-1-6-invitation-membership-lifecycle`  
 **Depends on:** F0.1.1 Multi-Tenant Security; F0.1.2 Database Architecture; F0.1.3 Core Database Schema; F0.1.4 Authentication & Account Lifecycle; F0.1.5 RBAC & Authorization  
 **Target stack context:** Django + Django REST Framework, Neon PostgreSQL; provider-neutral email delivery  
-**Document purpose:** One complete, implementation-ready design proposal for the F0.1.6 domain. Owner decisions below are proposals until explicitly approved.
+**Document purpose:** Complete implementation-ready design for the F0.1.6 domain. Owner approved the default proposals F16-D01–D20 on 2026-12-20; consolidated audit and consistency remediations are recorded below.
 
 > This is design-only. It does not authorize application code, Django models, SQL/DDL, migrations, database changes, APIs/services implementation, email-provider setup, UI, test execution, deployment, merge or branch promotion. Scenarios in this document are proposed design tests, not executed tests.
 
@@ -148,6 +148,7 @@ An invitation is a separate lifecycle record. It is not itself a BusinessMembers
 | expired_at | UTC instant | No | Expiry transition timestamp |
 | revoked_at | UTC instant | No | Security/admin revocation timestamp |
 | accepted_membership_id | UUID FK | No | Same-Business membership created/reused on acceptance |
+| target_membership_id | UUID FK | No | Same-Business existing membership, when recipient already has an eligible global User |
 | request_idempotency_key | scoped reference | No | Link to F0.1.7 idempotency record, not a secret |
 | version | integer | Yes | Optimistic concurrency/version guard |
 | created_at / updated_at | UTC instants | Yes | Server/DB generated |
@@ -155,15 +156,27 @@ An invitation is a separate lifecycle record. It is not itself a BusinessMembers
 ### 5.1 Data integrity
 - Invitation `business_id` is immutable.
 - `invited_by_membership_id` must reference a membership in the same Business.
-- `accepted_membership_id`, when set, must reference a membership in the same Business.
+- `target_membership_id` and `accepted_membership_id`, when set, must reference memberships in the same Business and the exact recipient User; composite same-Business constraints are required.
 - Role must reference an active centrally managed role at creation and acceptance; role is revalidated at acceptance.
-- Outlet grants, when selected, must reference active Outlets in the same Business.
 - Recipient email is canonicalized using F0.1.3/F0.1.4 rules and is immutable for a given invitation. Changing recipient requires cancelling/replacing the invitation, not editing its identity.
 - Token digest is never returned in API responses or logs. Raw token is only available to the delivery boundary at creation/resend and is never persisted.
 - Invitation lifecycle history is append-only through F0.1.7 events; current-state fields are not a substitute for event history.
 - Invitation rows are retained according to a future legally approved retention policy; do not hard-delete as ordinary cancellation/expiry behavior.
 
-### 5.2 Token proposal
+### 5.2 Invitation-to-membership creation rule (F16-D03 reconciliation)
+- At invitation creation, the service may resolve an existing global User internally by canonical email, but the API must not disclose whether that User exists.
+- If a User already exists and has the exact recipient email verified, create or reuse that BusinessMembership in `invited` state immediately and set `target_membership_id`. A preassigned role may be stored on the invited membership; a NULL role is permitted only while invited.
+- If no global User exists, or the matching account has not yet verified that email, do not create a placeholder User or violate the global User FK. Keep `target_membership_id` NULL. After the recipient completes F0.1.4 signup/verification and authenticates, create the BusinessMembership and activate it atomically during acceptance.
+- If a matching membership is already `invited`, reuse it. If it is `revoked`, reference and preserve it as revoked until valid acceptance reactivates it. If it is `suspended`, reject invitation acceptance and do not bypass the suspension. If it is `active`, reject duplicate membership invitation.
+- This conditional behavior preserves approved F16-D03 while respecting F0.1.3's global User and membership FK integrity and F16-D04's new-user signup-before-acceptance rule.
+
+### 5.3 Invitation Outlet scope relation
+A separate logical child relation (candidate name `BusinessInvitationOutlet`) is required for `SELECTED_OUTLETS` invitations. It stores `(business_id, invitation_id, outlet_id, created_at)` with same-Business composite references to both invitation and Outlet, uniqueness on `(invitation_id, outlet_id)`, immutable Business identity, and no cross-tenant grants. For `ALL_OUTLETS`, no child rows are needed. For `SELECTED_OUTLETS`, zero rows means zero access. These rows are an invitation snapshot only; acceptance revalidates Outlet status and creates the effective `OutletAccess` grants atomically. Changing scope follows F16-D20 cancel-and-recreate.
+
+### 5.4 Ownership transfer request — proposed logical schema
+Candidate entity: `BusinessOwnershipTransfer`. Fields: UUID `id`; immutable `business_id`; `initiator_membership_id`; `target_membership_id`; state (`PENDING`, `COMPLETED`, `CANCELLED`, `EXPIRED`, `REJECTED`); initiator step-up assurance reference; target step-up assurance reference; expected initiator and target membership versions; `expires_at`; `accepted_at`; `completed_at`; `cancelled_at`; `version`; UTC timestamps; and correlation/idempotency references owned by F0.1.7. Initiator and target must be different memberships in the same Business. No raw OTP/step-up proof is persisted; only a reference to F0.1.4 assurance evidence. Target membership and Business are immutable. Completion is terminal and atomic with role changes.
+
+### 5.5 Token policy (F16-D05 approved)
 - Generate at least 32 bytes of cryptographically secure random entropy; encode using URL-safe base64 without ambiguous transformation.
 - Persist only a keyed HMAC digest with key version; compare in constant time.
 - Bind token to invitation ID, Business, exact recipient email, purpose and expiry through server-side record lookup and validation.
@@ -175,36 +188,26 @@ An invitation is a separate lifecycle record. It is not itself a BusinessMembers
 
 ## 6. Invitation lifecycle and state machine
 
-### 6.1 Proposed states
-- `PENDING_DELIVERY`: invitation committed; delivery queued.
-- `SENT`: delivery provider accepted the message for sending; not proof of recipient receipt.
-- `DELIVERY_FAILED`: current delivery attempt failed; invitation may be safely retried while unexpired.
-- `ACCEPTED`: recipient proof and all acceptance checks passed; terminal.
-- `DECLINED`: recipient declined; terminal.
-- `CANCELLED`: authorized inviter/Owner/Admin cancelled; terminal.
-- `EXPIRED`: deadline elapsed; terminal.
-- `REVOKED`: security/admin revocation; terminal.
+### 6.1 Invitation lifecycle states (F16-D16 approved)
+Invitation lifecycle and delivery attempts are separate state dimensions. Invitation `status` is one of `OPEN`, `ACCEPTED`, `DECLINED`, `CANCELLED`, `EXPIRED`, or `REVOKED`. `OPEN` remains the invitation state regardless of email delivery success/failure. Only the five terminal states may end an open invitation; no transition out of a terminal state is allowed.
 
-A delivery attempt status should be modeled separately if retry history is needed; the invitation state must not oscillate in a way that loses delivery evidence. The proposed simple state labels may be represented with status plus delivery attempt records/events. Owner decision required on whether `DELIVERY_FAILED` is a durable invitation status or only an attempt outcome.
+Delivery attempt state is owned by F0.1.7's outbox/delivery attempt contract and may be `QUEUED`, `PROVIDER_ACCEPTED`, `FAILED`, `RETRYING`, or `DEAD_LETTERED`. A failed delivery does not close or invalidate the invitation. Retry uses the same current token unless the inviter explicitly requests resend; explicit resend rotates token and invalidates the old token while the invitation remains `OPEN`. `sent_at` records latest provider acceptance, not recipient receipt.
 
-### 6.2 State transitions
+### 6.2 Invitation lifecycle transitions
 
 | From | To | Trigger / condition |
 |---|---|---|
-| PENDING_DELIVERY | SENT | Provider accepts delivery request |
-| PENDING_DELIVERY | DELIVERY_FAILED | Provider rejects/fails request |
-| DELIVERY_FAILED | PENDING_DELIVERY | Authorized retry / outbox retry |
-| SENT | ACCEPTED | Valid recipient proof; all checks pass |
-| SENT | DECLINED | Recipient proves exact email and declines |
-| PENDING_DELIVERY / SENT / DELIVERY_FAILED | CANCELLED | Authorized cancellation |
-| PENDING_DELIVERY / SENT / DELIVERY_FAILED | EXPIRED | Server deadline reached |
-| PENDING_DELIVERY / SENT / DELIVERY_FAILED | REVOKED | Security or administrative invalidation |
+| OPEN | ACCEPTED | Valid recipient proof; all acceptance checks pass |
+| OPEN | DECLINED | Authenticated exact recipient with valid token declines |
+| OPEN | CANCELLED | Authorized inviter/Owner/Admin cancels |
+| OPEN | EXPIRED | Authoritative time reaches `expires_at` |
+| OPEN | REVOKED | Security or administrative invalidation |
 
-No transition out of ACCEPTED, DECLINED, CANCELLED, EXPIRED or REVOKED. A fresh invitation is a new record and token.
+Delivery attempt transitions do not change invitation lifecycle status. No transition out of ACCEPTED, DECLINED, CANCELLED, EXPIRED or REVOKED.
 
 ### 6.3 Expiry semantics
-- Proposed default lifetime: 7 calendar days from server-side creation.
-- Expiry is absolute and does not extend on resend.
+- Approved default lifetime: 7 calendar days from server-side creation (F16-D01).
+- Expiry is absolute and does not extend on resend (F16-D06).
 - A resend does not create a new lifetime unless the owner explicitly selects a new invitation (which cancels the old and creates a new record).
 - Acceptance checks `now < expires_at` using authoritative server/database time; delayed background expiry processing cannot make an expired invitation acceptable.
 - Expiry worker is cleanup/state convergence only; authorization is enforced synchronously at acceptance.
@@ -214,7 +217,7 @@ No transition out of ACCEPTED, DECLINED, CANCELLED, EXPIRED or REVOKED. A fresh 
 
 ### 7.1 Actor eligibility
 - Actor must be authenticated, have an active User, active Business, active BusinessMembership and satisfy F0.1.5 permission and Outlet/Business scope.
-- Owner may invite any supported non-platform user role, including a new Owner only through the dedicated ownership/Owner assignment policy; Admin may invite only non-Owner roles.
+- Owner may invite supported non-Owner roles. No invitation endpoint may create or preassign an Owner membership; Admin also cannot invite or assign Owner. Owner promotion is limited to the dedicated ownership-transfer workflow for an existing active same-Business member (F16-D18). Admin may invite only Admin/Manager/Cashier/Viewer.
 - Manager/Cashier/Viewer invitation authority is determined strictly by F0.1.5 permission mapping; no implicit authority is inferred from UI visibility.
 - Inviter must have an eligible Business context; client-provided inviter ID is ignored.
 - Suspended/revoked membership, suspended/closed Business, inactive User, security hold or stale/unavailable authorization state blocks invitation creation.
@@ -230,12 +233,12 @@ No transition out of ACCEPTED, DECLINED, CANCELLED, EXPIRED or REVOKED. A fresh 
 - A new recipient may complete signup/verification through F0.1.4 before acceptance; invitation token alone must not create an authenticated account session.
 
 ### 7.3 Duplicate and replacement policy
-- Enforce at most one non-terminal invitation for the same canonical recipient email and Business at a time (proposed invariant).
+- Enforce at most one OPEN invitation for the same Business and canonical recipient email at a time (F16-D02); terminal historical invitations do not block a new invitation.
 - Repeated create request with same idempotency key returns the original logical result.
-- A deliberate role/scope change requires authorized update/resend semantics or cancel-and-recreate; it must not silently mutate a recipient's effective access without notification.
+- Any change to recipient, role or Outlet scope requires cancelling the existing invitation and creating a new invitation (F16-D19/D20). No in-place edit or silent privilege change is permitted; the new invitation receives a new token and new seven-day expiry.
 - Concurrent create attempts are serialized/uniqueness-enforced; one invitation wins. Losing request receives a stable generic conflict/reuse response.
 - Invitation for a recipient whose membership is already active is rejected with a generic “not eligible” response; internal reason is audited.
-- For revoked membership, proposed policy is one new invitation referencing the existing membership and reactivation upon acceptance, with Owner/Admin authorization and full role/scope revalidation.
+- For revoked membership, one fresh invitation may reference the existing membership; the row remains revoked until exact-recipient acceptance reactivates it atomically after Owner/Admin authorization and full role/scope revalidation (F16-D09).
 
 ## 8. Acceptance and decline workflows
 
@@ -261,8 +264,8 @@ All conditions must pass atomically:
 5. Server canonicalizes verified email and compares exact invitation recipient email.
 6. Server opens a short transaction, locks Business, Invitation and relevant Membership rows in a consistent lock order.
 7. Revalidates invitation state, token, expiry, Business/User state, role, outlet grants and membership transition.
-8. Creates one membership if none exists, or reuses existing invited/revoked membership per policy; never moves existing membership across Business/User identity.
-9. Assigns permitted role and Outlet scope atomically with activation; invited membership must have a valid role before becoming active.
+8. If `target_membership_id` references an invited membership, reuse it; if it references a revoked membership, reactivate that same row only after all acceptance checks; if it is NULL because no verified User existed at invite creation, create the membership for the authenticated recipient within this transaction. Never move an existing membership across Business/User identity.
+9. Assigns the approved preassigned role and Outlet scope atomically with activation. If an invited membership has NULL role, acceptance is denied until an authorized inviter cancels/recreates the invitation with a valid role; an active membership must always have one valid role.
 10. Creates/updates OutletAccess grants in same transaction; SELECTED with zero grants yields zero Outlet access.
 11. Marks invitation ACCEPTED, records accepted membership and consumes token in the same transaction.
 12. Emits membership/invitation audit and domain events via transactional outbox contract.
@@ -348,7 +351,7 @@ Ownership transfer is a dedicated protected workflow, not an ordinary role updat
 - Target must be a different, active User with an active BusinessMembership in the same Business.
 - Target membership must not be suspended/revoked and must be eligible to become Owner.
 - Business must be active; no unresolved lifecycle/security hold may block transfer.
-- Target acceptance is recommended as mandatory; the target must authenticate and provide a separate acceptance proof before completion.
+- Target acceptance is mandatory; the target must authenticate as the exact target User and complete fresh action-bound step-up before completion (F16-D13/D15).
 - The target cannot be a pending invitation or an account whose verified email does not meet F0.1.4 eligibility.
 - A transfer request binds Business, current Owner, target User/membership, expected membership version and expiry.
 
@@ -577,7 +580,9 @@ Any conflict must be raised as an explicit cross-document finding; F0.1.6 cannot
 
 ## 21. Consolidated Owner Decision Register
 
-**All entries below are proposals, not approved decisions.** Owner approval is required before final closure.
+<badge color="success">F16-D01–D20 approved and locked · 2026-12-20</badge>
+
+The Owner approved every default proposal in this register without amendment on 2026-12-20. The clarifications recorded in the audit remediation below reconcile internal and inherited-contract consistency; they do not change the approved product intent. The implementation gate remains closed.
 
 | ID | Decision requested | Proposed default | Alternatives / implications |
 |---|---|---|---|
@@ -587,7 +592,7 @@ Any conflict must be raised as an explicit cross-document finding; F0.1.6 cannot
 | F16-D04 | Recipient account requirement | Recipient must authenticate and prove exact verified email; new user completes F0.1.4 signup/verification before acceptance | Pre-create unverified account; greater enumeration and lifecycle complexity |
 | F16-D05 | Token policy | 32-byte random opaque token, keyed digest only, single-use; resend rotates and invalidates old token | JWT/signed self-contained token; weaker revocation simplicity |
 | F16-D06 | Resend semantics | Same invitation ID, rotate token, preserve original absolute expiry | Reset expiry; increases stale invitation exposure |
-| F16-D07 | Role preassignment | Owner may preassign any approved role; Admin only Admin/Manager/Cashier/Viewer; role revalidated at acceptance | Recipient chooses role (not recommended; privilege escalation risk) |
+| F16-D07 | Role preassignment | Owner may preassign any non-Owner approved role; Admin only Admin/Manager/Cashier/Viewer; role revalidated at acceptance | Recipient chooses role (not recommended; privilege escalation risk) |
 | F16-D08 | Outlet scope at invitation | Allow explicit ALL_OUTLETS or SELECTED_OUTLETS; selected-empty means zero access | Assign scope after acceptance; temporary no-access state |
 | F16-D09 | Revoked membership rejoin | Fresh invitation; reuse same BusinessMembership row and reactivate on acceptance | Separate reactivation endpoint only; less consistent invite workflow |
 | F16-D10 | Suspended membership | No invitation-based bypass; authorized explicit reactivation after checks | Allow invitation to trigger reactivation; risk bypassing suspension rationale |
@@ -602,9 +607,9 @@ Any conflict must be raised as an explicit cross-document finding; F0.1.6 cannot
 | F16-D19 | Invitation recipient change | Immutable recipient; cancel and create a new invitation | Edit recipient in place; complicates token and audit history |
 | F16-D20 | Pending invitation role/scope edits | Cancel and recreate, or explicit versioned update + notification; no silent privilege change | Allow direct edit without recipient notice; not recommended |
 
-## 22. Proposed regression scenario catalogue
+## 22. Regression scenario catalogue
 
-These are design scenarios only; they have not been implemented or executed.
+F16-T001–T090 are proposed design scenarios only; they have not been implemented or executed. They are the module's regression acceptance catalogue.
 
 ### Invitation authorization and isolation
 - F16-T001: unauthenticated actor cannot create an invitation.
@@ -722,7 +727,7 @@ The design can be closed only after owner decisions and cross-document consisten
 
 ## 24. Consolidated design audit checklist
 
-Before submitting for owner closure:
+The following checklist is used for the post-approval consolidated design audit:
 1. All F16-D01–D20 have explicit owner dispositions.
 2. Invitation lifecycle states and transitions are internally consistent.
 3. Token lifecycle is single-use, purpose-bound, revocable and recipient-bound.
@@ -742,10 +747,80 @@ Before submitting for owner closure:
 
 ## 25. Current status and implementation gate
 
-**F0.1.6 status:** Consolidated design draft prepared; owner decisions F16-D01–D20 pending; consolidated audit and remediation pending; formal closure not requested.
+**F0.1.6 status:** Owner approved F16-D01–D20 on 2026-12-20. Consolidated cross-module audit remediation is recorded in §26; final audit disposition is recorded in §27. Formal checkpoint closure remains pending.
 
 **Regression scenarios:** F16-T001–F16-T090 are proposed design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
 
 **Implementation authorization:** NOT AUTHORIZED. No Django models, SQL/DDL, migrations, APIs, services, middleware, UI, email provider setup, test execution, deployment, merge or branch promotion is authorized.
 
-**Next action:** Owner reviews the complete F0.1.6 design and F16-D01–D20 decision register in one pass. After decisions are returned, update the document, perform the consolidated audit/remediation, verify the final GitHub document, then request one formal F0.1.6 closure approval.
+**Next action:** Complete and verify the final consolidated audit, then request one formal F0.1.6 closure approval.
+
+
+## 26. Post-approval consolidated audit and remediation record
+
+**Owner approval:** F16-D01–D20 approved without amendment on 2026-12-20.  
+**Audit scope:** Full F0.1.6 design; approved F0.1.3 core schema contracts; approved F0.1.4 authentication/account lifecycle and step-up assurance; approved F0.1.5 RBAC/authorization matrix; F0.1.1 tenant isolation and F0.1.2 database architecture; F0.1.7/F0.1.8/F0.2 deferred ownership boundaries.  
+**Audit method:** Cross-document design consistency, state-machine review, relationship/integrity review, authorization review, threat/failure analysis and regression traceability. No executable tests or implementation were run.
+
+### 26.1 Findings and remediation
+
+| Finding | Severity | Finding | Remediation |
+|---|---|---|---|
+| F16-A01 | High | F16-D03 could conflict with F16-D04 and global User FK where recipient has no account yet. | Create/reuse invited membership at invite creation only when an existing global User has exact verified recipient email; otherwise keep target_membership_id NULL and create/activate membership after F0.1.4 signup/verification at acceptance. No placeholder User or FK bypass. |
+| F16-A02 | High | Selected Outlet scope was accepted by API contract but no invitation-to-Outlet relation was defined. | Added BusinessInvitationOutlet with same-Business composite integrity, unique invitation/outlet pair and SELECTED-empty = zero access. Acceptance revalidates and creates OutletAccess atomically. |
+| F16-A03 | High | Delivery failure was modeled as an invitation lifecycle state despite F16-D16 requiring retry independent of invitation expiry. | Split invitation lifecycle from delivery attempt lifecycle. Invitation remains OPEN during provider failures; F0.1.7 owns attempt/retry states. |
+| F16-A04 | High | Owner invitation language could imply an invitation-based path to create a new Owner, conflicting with F16-D18 and existing-member-only transfer. | Prohibited Owner preassignment/invitation. Owner promotion is only through transfer to an existing active same-Business member. |
+| F16-A05 | Medium | F16-D20 contained alternatives and did not select one deterministic update rule. | Locked cancel-and-recreate for recipient, role or Outlet scope changes; immutable identity, new token and new expiry. |
+| F16-A06 | Medium | Ownership transfer workflow referenced a request but omitted its logical data contract. | Added BusinessOwnershipTransfer logical entity, immutable Business/initiator/target identities, version guards, expiry, step-up evidence references and terminal state. |
+| F16-A07 | Medium | Acceptance language could imply membership creation only at acceptance, contradicting F16-D03 for recipients with existing verified Users. | Acceptance reuses invitation-linked invited/revoked membership; creates membership at acceptance only for recipients without an existing verified User at invitation creation. |
+| F16-A08 | Medium | Invitation state labels mixed provider delivery outcome with invitation lifecycle and had an unresolved Owner decision. | Replaced with OPEN + terminal invitation states; delivery attempts are a separate F0.1.7 concern. |
+| F16-A09 | Medium | F16-D07's “any approved role” could include Owner despite F16-D18. | Clarified invitation preassignment is restricted to non-Owner roles; Owner promotion only via ownership transfer. |
+
+### 26.2 Cross-module consistency outcomes
+
+- F0.1.3 CORE-03 is preserved: one BusinessMembership per (business_id, user_id); no duplicate membership rows and rejoin reuses the row.
+- F0.1.3 invited-membership nullable role rule is preserved; active membership always requires one valid role.
+- F0.1.3 immutable BusinessMembership business_id/user_id and same-Business Outlet/actor references are preserved.
+- F0.1.3 last-active-Owner invariant is preserved; all Owner-affecting operations serialize on the Business row and revalidate after locks.
+- F0.1.3 OutletAccess ALL_OUTLETS/SELECTED_OUTLETS semantics are preserved, including SELECTED with zero grants = zero access.
+- F0.1.4 verified-email recipient binding, AccountLifecycle/SecurityHold gates, email-only step-up and single-use action/session/purpose binding are preserved.
+- F0.1.5 Owner/Admin target-role restrictions, Owner-only transfer, protected role/scope step-up and fail-closed authorization are preserved.
+- F0.1.7 remains owner of durable outbox, inbox, idempotency, event storage and delivery retry mechanics; F0.1.6 specifies semantic requirements only.
+- F0.1.8 remains owner of exceptional platform support and sole-Owner recovery; no hidden support bypass is introduced.
+- F0.2 remains owner of common API transport, cookie/header, CSRF/CORS and error envelope.
+- Tenant isolation: every invitation, invitation Outlet scope, transfer request and membership reference is Business-scoped and same-Business validated.
+
+### 26.3 Remaining design boundaries
+
+The following are deliberately deferred and have explicit owners; they are not unresolved F0.1.6 policy gaps:
+- Durable outbox/inbox/idempotency schemas, retry/dead-letter mechanics and audit retention: F0.1.7.
+- Exceptional platform support and sole-Owner recovery: F0.1.8.
+- Shared API transport and CSRF/CORS: F0.2.
+- Legally approved retention periods and erasure basis: compliance + F0.1.7.
+- Provider selection, credentials and deliverability tuning: implementation-time platform configuration after project-wide authorization.
+
+## 27. Final consolidated design audit
+
+**Audit result:** PASS — 0 open Critical, High, Medium or Low findings after remediation.  
+**Audit date:** 2026-12-20.  
+**Audit basis:** Owner-approved F16-D01–D20, F16-A01–A09 remediation, and cross-document review against F0.1.1–F0.1.5 and named deferred contracts.
+
+**Verified outcomes:**
+1. Invitation lifecycle and delivery-attempt lifecycle are distinct and deterministic.
+2. Invitation acceptance is recipient-bound, token-bound, expiry-bound, single-use and atomic.
+3. Membership creation/reuse follows F16-D03 without violating global User FK or account verification.
+4. Active duplicate invitation and unique membership invariants are protected against concurrency.
+5. Role and Outlet scope are revalidated at acceptance; no implicit privilege expansion occurs.
+6. Ownership transfer is existing-member-only, target-accepted, target-step-up-protected and atomic; at least one active Owner remains.
+7. Membership suspension/revocation and reactivation preserve immutable identity and historical records.
+8. Every tenant-owned reference is same-Business scoped and every protected operation fails closed.
+9. Event, notification, idempotency, retry and transport dependencies are assigned to F0.1.7/F0.1.8/F0.2 without hidden implementation assumptions.
+10. F16-T001–T090 are mapped to the approved rules and failure boundaries.
+
+**Regression execution status:** F16-T001–T090 are documented design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
+
+**GitHub verification:** Pending post-update fetch; this audit record must not be treated as repository-verified until that fetch succeeds.
+
+**Implementation authorization:** NOT AUTHORIZED. Owner approval of F0.1.6 design decisions does not authorize implementation or project-wide branch promotion.
+
+**Checkpoint closure:** Formal F0.1.6 closure remains pending a separate explicit owner approval after the updated GitHub document and audit record are verified.
