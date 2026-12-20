@@ -476,11 +476,22 @@ Proposed states:
     IN_PROGRESS → FAILED_RETRYABLE
     IN_PROGRESS → TERMINAL_REJECTED
 
-- First request claims the key under a unique constraint and records the fingerprint.
-- Concurrent duplicate requests wait for or safely observe the authoritative result; they do not execute the operation twice.
-- A stale IN_PROGRESS record may be recovered only through a lease/fencing protocol and operation-specific safety check.
-- A retry after a transaction rollback may re-enter safely because no completed business effect was committed.
-- A timeout after commit must return/recover the committed result, not repeat the mutation.
+Two execution profiles remove ambiguity about when IN_PROGRESS is durable:
+
+**Synchronous command profile**
+- Claim/insert the idempotency key, validate the fingerprint, perform the domain effect and mark COMPLETED inside the same database transaction.
+- IN_PROGRESS is an uncommitted transaction-local state; it is not exposed as a durable long-running record.
+- Concurrent duplicates are serialized by the unique scope/key constraint and transaction behavior. After the first transaction commits, the duplicate reads and returns the completed result; if it rolls back, the duplicate may safely become the executor.
+- A timeout after commit recovers the committed result; it never repeats the mutation.
+
+**Asynchronous accepted-command profile**
+- In one transaction, create the IN_PROGRESS record and durable command/outbox intent; the API returns an accepted/pending reference, not a claim that the domain effect is complete.
+- A worker claims the command using a lease and fencing/version token. The domain effect, required audit/outbox records, result reference and transition to COMPLETED commit atomically.
+- An expired lease is recoverable only after authoritative state reconciliation; a stale worker cannot commit after losing its fencing token.
+- FAILED_RETRYABLE is used only when the operation contract permits another attempt without repeating a committed effect. TERMINAL_REJECTED is reserved for deterministic final rejection.
+
+- Same scoped key + same fingerprint always resolves to one logical command/result.
+- Same scoped key + different fingerprint returns a deterministic conflict.
 - Terminal rejection behavior is operation-specific: deterministic authorization/validation failures may be replayed; transient infrastructure failures remain retryable.
 - Store only the minimum safe response snapshot or a protected result reference. Do not retain unnecessary PII or secrets in replay data.
 
@@ -495,19 +506,22 @@ Proposed states:
 
 ### 11.1 Write path
 
-For a domain mutation that emits an event:
+For a synchronous domain command that emits an event:
 
 1. Validate request and authoritative state.
 2. Acquire required locks and revalidate after locks.
-3. Apply domain mutation.
-4. Insert required AuditEvent.
-5. Insert immutable OutboxEvent and one or more OutboxDelivery intents.
-6. Finalize IdempotencyRecord.
-7. Commit.
-8. Dispatcher claims eligible deliveries and performs network/consumer work outside the domain transaction.
-9. Persist each attempt and delivery outcome in a separate short transaction.
+3. Claim/validate the scoped idempotency key inside the transaction.
+4. Apply domain mutation.
+5. Insert required AuditEvent.
+6. Insert immutable OutboxEvent and one or more OutboxDelivery intents.
+7. Mark IdempotencyRecord COMPLETED with the safe result reference.
+8. Commit.
+9. Dispatcher claims eligible deliveries and performs network/consumer work outside the domain transaction.
+10. Persist each attempt and delivery outcome in a separate short transaction.
 
-If the transaction rolls back, no event is visible for delivery. If the dispatcher crashes after the provider accepts but before local acknowledgement is committed, the outcome is uncertain and the same stable event is retried/reconciled according to the destination contract.
+For an asynchronous accepted command, commit the IN_PROGRESS idempotency record and durable command/outbox intent together; the worker later commits the domain effect, required audit/outbox records and COMPLETED result atomically.
+
+If the transaction rolls back, no domain effect or required event is visible for delivery. If the dispatcher crashes after the provider accepts but before local acknowledgement is committed, the outcome is uncertain and the same stable event is retried/reconciled according to the destination contract.
 
 ### 11.2 Delivery semantics
 
@@ -923,6 +937,9 @@ The following are design scenarios only. They have not been implemented or execu
 - F17-T016: stale IN_PROGRESS recovery uses lease/fencing and authoritative state reconciliation.
 - F17-T017: expired key cannot recreate a duplicate high-impact financial operation.
 - F17-T018: replay response does not expose secrets or unrelated tenant data.
+- F17-T075: synchronous command idempotency claim, domain effect and COMPLETED result are atomic; rollback leaves no durable completed effect.
+- F17-T076: asynchronous command commits IN_PROGRESS with durable command intent and later completes effect/result atomically.
+- F17-T077: concurrent duplicate synchronous requests serialize; only one logical effect occurs and the other receives the original result.
 
 ### Outbox and delivery
 
