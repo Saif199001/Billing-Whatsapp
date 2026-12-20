@@ -2,9 +2,9 @@
 
 **Project:** Cafe Billing + Customer Growth Platform  
 **Document ID:** PROJECT-DESIGN-MASTER-INDEX  
-**Status:** DESIGN PHASE — F0.1.5 APPROVED / CLOSED; PROJECT-WIDE IMPLEMENTATION NOT AUTHORIZED  
+**Status:** DESIGN PHASE — F0.1.6 APPROVED / CLOSED; PROJECT-WIDE IMPLEMENTATION NOT AUTHORIZED  
 **Version:** 0.1  
-**Last updated:** 2026-12-16  
+**Last updated:** 2026-12-20  
 **Strategy baselines:** `docs/BLUEPRINT.md`, `docs/MARKET_TRUTH.md`
 
 ---
@@ -72,7 +72,7 @@ The table is a working inventory derived from the locked Blueprint, Market Truth
 | F0.1.3 | Core identity, Business, Membership, Outlet, Role/Permission catalogue and OutletAccess schema | **Approved / Closed** | F0.1.1 + F0.1.2; 196 design scenarios documented |
 | F0.1.4 | [Authentication & Account Lifecycle](./AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md) | **APPROVED / CLOSED — owner approval received 2026-12-16** | Owner formally approved F0.1.4 closure on 2026-12-16. AUTH-01–AUTH-18 have owner-approved dispositions; AUTH-08/09/10/13/15/16/17 were approved without amendment. Fresh consolidated audit §27.25 passed with F14-A13/F14-A14 resolved and zero open Critical/High/Medium/Low findings. Formal closure record is §27.26. AUTH-T001–T160 and AUTH-R01–R60 remain proposed scenarios, not executed tests. Authentication document commit `${au.result.commit_sha}`, blob `${au.result.content_sha}`; post-update fetch verified. F0.1.4 is design-closed; implementation not authorized. |
 | F0.1.5 | [RBAC & Authorization Matrix](./RBAC_AUTHORIZATION_MATRIX_DESIGN.md) | **APPROVED / CLOSED — owner approval received 2026-12-20** | RBAC-D01–D10 approved and locked; consolidated audit §21.1 passed with zero open Critical/High/Medium/Low findings; RBAC-T001–T088 are documented proposed scenarios, not executed tests. Closure commit `0ffeaf6bdd70a2342806b01c90373010bc0c68e1`; document blob `1722d8205e741c2581e30252b426e8c126005dd1`; branch `design/f0-1-5-rbac-authorization`. Implementation not authorized. |
-| F0.1.6 | Invitation, membership lifecycle and ownership transfer: invite/accept/expiry, activation, suspension/revocation, transfer | **Not Started** | Depends on F0.1.3, F0.1.4 and F0.1.5; A09/A10/A11 contracts already constrain design |
+| F0.1.6 | [Invitation, Membership Lifecycle & Ownership Transfer](./INVITATION_MEMBERSHIP_LIFECYCLE_DESIGN.md) | **APPROVED / CLOSED — owner approval received 2026-12-20** | F16-D01–D20 approved and locked; consolidated audit §27 PASS with zero open Critical/High/Medium/Low findings; 10 audit remediations completed; F16-T001–T091 are documented proposed scenarios, not executed tests. Final document commit `f9bc004754c40ff7f6f6c59c0f2b4842bcfbc9f6`; verified blob `79865ad939cb30fdaf743c4bce36f90507cf9e97`; branch `design/f0-1-6-invitation-membership-lifecycle`. Implementation not authorized. |
 | F0.1.7 | Audit, idempotency, outbox/inbox and reliable event processing | **Not Started** | Required by F0.1.1–F0.1.3; audit schema explicitly deferred from F0.1.3 |
 | F0.1.8 | Platform support/admin access and operational security workflows | **Inventory Pending** | CORE-11 boundary approved; operational schema/workflow deferred |
 | F0.2 | Core application foundation and shared platform contracts: configuration, health/readiness, IDs/time, errors, logging, API conventions | **Inventory Pending** | Blueprint Foundation; inspect existing repository structure before defining scope |
@@ -158,10 +158,10 @@ Closing an individual design checkpoint does not satisfy this gate.
 
 **Last completed action:** F0.1.4 was formally closed with explicit owner approval on 2026-12-16. Closure evidence is recorded in AUTHENTICATION_ACCOUNT_LIFECYCLE_DESIGN.md §27.26; fresh audit §27.25 passed with zero open findings. The authentication document was updated and re-fetched successfully. AUTH-T001–T160 and AUTH-R01–R60 remain proposed scenarios, not executed tests.
 
-**Last completed action:** F0.1.5 — RBAC & Authorization Matrix Design was formally approved and closed by the owner on 2026-12-20. RBAC-D01–D10 are approved and locked. Consolidated audit §21.1 passed with zero open Critical, High, Medium or Low findings. RBAC-T001–T088 are documented design scenarios only and have not been implemented or executed. Closure evidence: `RBAC_AUTHORIZATION_MATRIX_DESIGN.md` §21.1 and owner decision register §§20.1–20.10. Final audit/document commit `0ffeaf6bdd70a2342806b01c90373010bc0c68e1`; verified document blob SHA `1722d8205e741c2581e30252b426e8c126005dd1`.
+**Last completed action:** F0.1.6 — Invitation, Membership Lifecycle & Ownership Transfer Design was formally approved and closed by the owner on 2026-12-20. F16-D01–D20 are approved and locked. Consolidated audit §27 passed with zero open Critical, High, Medium or Low findings; F16-A01–A10 remediations are documented. F16-T001–T091 are proposed design scenarios only and have not been implemented or executed. Closure evidence: `INVITATION_MEMBERSHIP_LIFECYCLE_DESIGN.md` §27 and the approved decision register. Final document commit `f9bc004754c40ff7f6f6c59c0f2b4842bcfbc9f6`; verified document blob SHA `79865ad939cb30fdaf743c4bce36f90507cf9e97`.
 
-**Next action:** Begin F0.1.6 — Invitation, Membership Lifecycle & Ownership Transfer design-only work, after reviewing the approved F0.1.3, F0.1.4 and F0.1.5 contracts. Define scope and dependencies before drafting; no implementation is authorized. The project-wide implementation gate remains closed: no code, SQL/DDL, migrations, APIs, services, UI, provider setup, test execution, deployment, merge or branch promotion.
+**Next action:** Begin F0.1.7 — Audit, Idempotency, Outbox/Inbox & Reliable Event Processing consolidated design-only work. Review F0.1.1–F0.1.6 and the Blueprint/Market Truth baselines, inspect existing repository documentation to prevent duplication, then prepare one complete implementation-ready design proposal and consolidated owner decision register. No implementation is authorized. The project-wide implementation gate remains closed: no code, SQL/DDL, migrations, APIs, services, UI, provider setup, test execution, deployment, merge or branch promotion.
 
-**Current design branch:** `design/f0-1-5-rbac-authorization`.
+**Current design branch:** `design/f0-1-6-invitation-membership-lifecycle`.
 
-**Next chat should begin with F0.1.6 design-only scope and dependency review, using this Master Index and the approved F0.1.3–F0.1.5 documents as binding inputs.**
+**Next chat should begin with F0.1.7 full design scope, repository inventory and cross-module dependency review, using the approved F0.1.1–F0.1.6 documents as binding inputs.**
