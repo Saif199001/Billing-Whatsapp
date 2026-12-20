@@ -205,6 +205,8 @@ Delivery attempt state is owned by F0.1.7's outbox/delivery attempt contract and
 
 Delivery attempt transitions do not change invitation lifecycle status. No transition out of ACCEPTED, DECLINED, CANCELLED, EXPIRED or REVOKED.
 
+When an invitation reaches DECLINED, CANCELLED, EXPIRED or REVOKED, any linked BusinessMembership still in `invited` state is transitioned to `revoked` in the same transaction; it retains identity/history and is reusable only through a fresh invitation. An existing `revoked` membership remains revoked. An accepted invitation leaves the linked membership `active`.
+
 ### 6.3 Expiry semantics
 - Approved default lifetime: 7 calendar days from server-side creation (F16-D01).
 - Expiry is absolute and does not extend on resend (F16-D06).
@@ -587,7 +589,7 @@ The Owner approved every default proposal in this register without amendment on 
 | ID | Decision requested | Proposed default | Alternatives / implications |
 |---|---|---|---|
 | F16-D01 | Invitation expiry | 7 days absolute from creation; resend does not extend | 24/48 hours or 14/30 days; longer exposure window |
-| F16-D02 | Active duplicate invitation policy | At most one non-terminal invitation per Business + canonical recipient email; resend existing invitation | Allow parallel role/scope invitations; increases ambiguity |
+| F16-D02 | Active duplicate invitation policy | At most one OPEN invitation per Business + canonical recipient email; resend the existing invitation | Allow parallel role/scope invitations; increases ambiguity |
 | F16-D03 | Invited membership creation timing | Create/reuse invited BusinessMembership at invitation creation, with nullable role allowed; invitation acceptance activates it | Create membership only on acceptance; simplifies cleanup but requires separate pending relation |
 | F16-D04 | Recipient account requirement | Recipient must authenticate and prove exact verified email; new user completes F0.1.4 signup/verification before acceptance | Pre-create unverified account; greater enumeration and lifecycle complexity |
 | F16-D05 | Token policy | 32-byte random opaque token, keyed digest only, single-use; resend rotates and invalidates old token | JWT/signed self-contained token; weaker revocation simplicity |
@@ -603,13 +605,13 @@ The Owner approved every default proposal in this register without amendment on 
 | F16-D15 | Target step-up | Require target's fresh step-up at acceptance in addition to initiator step-up | Initiator-only step-up; weaker target confirmation |
 | F16-D16 | Invitation delivery failure | Keep invitation retryable until absolute expiry; delivery state separate from invitation lifecycle where possible | Mark invitation terminal failed; requires new invite |
 | F16-D17 | Invitation decline | Authenticated exact recipient + valid token; terminal decline | Allow unauthenticated token decline; weaker identity assurance |
-| F16-D18 | Owner invitation | Owner-only; Admin cannot invite or assign Owner; ownership promotion uses dedicated transfer path | Permit Owner invite to a new Owner; creates concurrent owner onboarding complexity |
+| F16-D18 | Owner invitation | No Owner invitation or preassignment; Owner promotion only through transfer to an existing active same-Business member; Admin cannot assign Owner | Permit Owner invite to a new Owner; creates concurrent owner onboarding complexity |
 | F16-D19 | Invitation recipient change | Immutable recipient; cancel and create a new invitation | Edit recipient in place; complicates token and audit history |
-| F16-D20 | Pending invitation role/scope edits | Cancel and recreate, or explicit versioned update + notification; no silent privilege change | Allow direct edit without recipient notice; not recommended |
+| F16-D20 | Pending invitation role/scope edits | Cancel and recreate for any recipient, role or Outlet scope change; no in-place update or silent privilege change | Allow direct edit without recipient notice; not recommended |
 
 ## 22. Regression scenario catalogue
 
-F16-T001–T090 are proposed design scenarios only; they have not been implemented or executed. They are the module's regression acceptance catalogue.
+F16-T001–T091 are proposed design scenarios only; they have not been implemented or executed. They are the module's regression acceptance catalogue.
 
 ### Invitation authorization and isolation
 - F16-T001: unauthenticated actor cannot create an invitation.
@@ -713,6 +715,8 @@ F16-T001–T090 are proposed design scenarios only; they have not been implement
 - F16-T089: Owner cardinality behavior matches approved policy.
 - F16-T090: role catalogue/cache invalidation occurs after committed role/scope change.
 
+- F16-T091: declining, cancelling, expiring or security-revoking an invitation atomically revokes any linked membership still in `invited` state; later re-invitation reuses the same membership row.
+
 ## 23. Open dependencies and explicit implementation verification items
 
 The design can be closed only after owner decisions and cross-document consistency are resolved. The following remain implementation-time verification items and must not be mistaken for permission to implement now:
@@ -775,6 +779,7 @@ The following checklist is used for the post-approval consolidated design audit:
 | F16-A07 | Medium | Acceptance language could imply membership creation only at acceptance, contradicting F16-D03 for recipients with existing verified Users. | Acceptance reuses invitation-linked invited/revoked membership; creates membership at acceptance only for recipients without an existing verified User at invitation creation. |
 | F16-A08 | Medium | Invitation state labels mixed provider delivery outcome with invitation lifecycle and had an unresolved Owner decision. | Replaced with OPEN + terminal invitation states; delivery attempts are a separate F0.1.7 concern. |
 | F16-A09 | Medium | F16-D07's “any approved role” could include Owner despite F16-D18. | Clarified invitation preassignment is restricted to non-Owner roles; Owner promotion only via ownership transfer. |
+| F16-A10 | Medium | An invitation-created `invited` membership could remain orphaned after decline, cancellation, expiry or security revocation. | Added an atomic terminal-invitation rule: linked invited membership becomes revoked, preserving identity/history; a later fresh invitation reuses the same row under F16-D09. |
 
 ### 26.2 Cross-module consistency outcomes
 
@@ -803,7 +808,7 @@ The following are deliberately deferred and have explicit owners; they are not u
 
 **Audit result:** PASS — 0 open Critical, High, Medium or Low findings after remediation.  
 **Audit date:** 2026-12-20.  
-**Audit basis:** Owner-approved F16-D01–D20, F16-A01–A09 remediation, and cross-document review against F0.1.1–F0.1.5 and named deferred contracts.
+**Audit basis:** Owner-approved F16-D01–D20, F16-A01–A10 remediation, and cross-document review against F0.1.1–F0.1.5 and named deferred contracts.
 
 **Verified outcomes:**
 1. Invitation lifecycle and delivery-attempt lifecycle are distinct and deterministic.
