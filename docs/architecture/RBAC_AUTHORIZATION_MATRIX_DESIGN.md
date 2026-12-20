@@ -822,10 +822,26 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D06 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Cashier may request void/refund but cannot approve; discount application remains subject to domain-defined limits and protected approval escalation. | Locked; no open question |
 | RBAC-D07 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Viewer has read-only customer record access and customer reports; no modify, merge, export or delete; privacy filtering and tenant/Outlet scope remain mandatory. | Locked; no open question |
 | RBAC-D08 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Fail closed when authorization dependencies are unavailable or state cannot be validated; stale positive decisions cannot authorize protected operations; relevant changes invalidate or supersede prior decisions; no permissive fallback during dependency failures. | Locked; no open question |
-| RBAC-D09 | Require explicit reauthentication/step-up for role assignment, Outlet scope changes, ownership transfer, Business closure, protected approvals and sensitive export | Confirm sensitive-action assurance; F0.1.4 provides email OTP step-up contract |
+| RBAC-D09 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Require fresh authentication/email OTP step-up for role assignment or changes, Outlet access-scope changes, ownership transfer, Business closure, protected-action approvals and sensitive/high-volume exports. Step-up is bound to the specific action and current user; expired, reused or invalid OTP is rejected; step-up does not replace RBAC or business-rule validation; authentication mechanics follow F0.1.4. | Locked; no open question |
 | RBAC-D10 | Business-wide reports are governed by report-specific permissions; Outlet scope filters only where report is operationally Outlet-scoped | Confirm cross-Outlet reporting semantics |
 
 No decision is silently treated as owner-approved. Any requested amendment must be incorporated, cross-checked against F0.1.1–F0.1.4 and regression scenarios before closure.
+
+### 20.9 Owner decision record — RBAC-D09
+
+- **Disposition:** APPROVED / LOCKED.
+- **Date:** 2026-12-20.
+- **Owner instruction:** “Yes I approve RBAC-D09 proposal”.
+- **Accepted scope:**
+  - Require fresh authentication/email OTP step-up before role assignment or role changes.
+  - Require step-up before Outlet access-scope changes, ownership transfer and Business closure.
+  - Require step-up before protected-action approvals (including void/refund approvals) and sensitive or high-volume data exports.
+  - Bind step-up to the specific action and current authenticated user.
+  - Reject expired, reused or invalid OTP challenges.
+  - Successful step-up does not replace RBAC permission checks or applicable business-rule validation.
+  - Authentication mechanics follow the already approved F0.1.4 contract.
+- **Amendments:** None; proposal accepted exactly as presented.
+- **Implementation authorization:** Not granted; project-wide implementation gate remains NOT AUTHORIZED.
 
 ### 20.8 Owner decision record — RBAC-D08
 
@@ -957,10 +973,10 @@ F0.1.5 may be submitted for closure only when:
 
 ## 23. Current status and implementation gate
 
-**F0.1.5 status:** Design draft prepared; RBAC-D01–D08 approved/locked; RBAC-D09–D10 remain pending owner decisions.
+**F0.1.5 status:** Design draft prepared; RBAC-D01–D09 approved/locked; RBAC-D10 remains pending owner decision.
 
 **Proposed regression suite:** RBAC-T001–T078 documented; not executed.
 
 **Implementation gate:** NOT AUTHORIZED. The project-wide design-first rule remains binding. No code, SQL/DDL, migrations, database changes, APIs, services, middleware, UI, RLS activation, provider configuration, test execution, deployment, merge or branch promotion is authorized by this document or by approval of its design scope.
 
-**Next action:** Obtain owner decisions for RBAC-D09–D10, then perform a fresh consolidated audit against F0.1.1–F0.1.4 and the locked Blueprint/Market Truth.
+**Next action:** Obtain the owner decision for RBAC-D10, then perform a fresh consolidated audit against F0.1.1–F0.1.4 and the locked Blueprint/Market Truth.
