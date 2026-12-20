@@ -3,8 +3,8 @@
 **Project:** Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.7  
 **Document ID:** F017-AUDIT-IDEMPOTENCY-RELIABLE-EVENTS  
-**Status:** DESIGN DRAFT — CONSOLIDATED OWNER DECISIONS PENDING — IMPLEMENTATION NOT AUTHORIZED  
-**Version:** 0.1  
+**Status:** OWNER DECISIONS APPROVED — CONSOLIDATED DESIGN AUDIT PASSED — FORMAL CLOSURE APPROVAL PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 0.2  
 **Design branch:** design/f0-1-7-audit-idempotency-event-processing  
 **Target stack context:** Django + Django REST Framework, Neon PostgreSQL; provider-neutral workers and integration adapters  
 **Design scope:** Durable audit history, command idempotency, transactional outbox, inbound webhook inbox, event contracts, asynchronous delivery, retries, dead-letter/replay, retention and operational controls.
@@ -131,13 +131,14 @@ This document specifies logical entities, relationships, states, invariants, con
 
 ### 4.2 Separate but coordinated record families
 
-The design deliberately separates five concepts:
+The design deliberately separates six coordinated record families. The delivery family contains two distinct logical records (OutboxDelivery and DeliveryAttempt), so the model defines seven logical record types:
 
 1. **AuditEvent:** durable evidence of a security, financial, consent, administrative or other governed action. Append-oriented and retained under an approved policy.
 2. **OutboxEvent:** immutable event intent committed with a domain transaction for reliable downstream processing.
 3. **OutboxDelivery / DeliveryAttempt:** mutable operational state for delivery to a specific destination or consumer.
 4. **InboxEvent:** receipt and processing state for an external event, including verification and deduplication.
 5. **IdempotencyRecord:** request-level protection against repeated client commands, distinct from event deduplication.
+6. **ConsumerReceipt:** durable per-consumer deduplication and processing evidence, distinct from delivery-attempt state.
 
 One domain transaction may create an AuditEvent, OutboxEvent and completed IdempotencyRecord atomically. They must not be collapsed into one mutable table because their access, retention, lifecycle and operational purposes differ.
 
@@ -312,7 +313,7 @@ Unique constraint concept: one effective receipt per consumer identity/version a
 
 ## 7. Relationships and tenancy
 
-- AuditEvent, OutboxEvent, OutboxDelivery, DeliveryAttempt, InboxEvent and IdempotencyRecord are operational records; each must be classified as Business-owned, global/system-owned or provider-owned.
+- AuditEvent, OutboxEvent, OutboxDelivery, DeliveryAttempt, InboxEvent, IdempotencyRecord and ConsumerReceipt are operational records; each must be classified as Business-owned, global/system-owned or provider-owned.
 - A tenant-owned record carries non-null Business ID except explicitly documented global/system exceptions.
 - Same-Business composite relationships apply wherever both parent and child are tenant-owned.
 - Global events must explicitly declare their global classification and must not be used to bypass tenant-scoped audit access.
@@ -411,7 +412,7 @@ The audit contract must distinguish:
 - externally confirmed;
 - unknown outcome requiring reconciliation.
 
-An attempted operation must not be recorded as a successful domain mutation. A provider accepting a request is not the same as the recipient receiving or reading it.
+An attempted operation must not be recorded as a successful domain mutation. A provider accepting a request is not the same as the recipient receiving or reading it. A committed mutation's mandatory audit fact is atomic with that mutation. A denied or pre-mutation attempt may be recorded independently because no domain mutation is being committed. If a transaction rolls back, any separately persisted failure/rollback evidence must be written only after rollback in a separate controlled audit transaction and must explicitly identify the operation as failed/rolled back; it must never imply that the domain effect committed. If that separate evidence is mandatory for the operation class and cannot be persisted, apply the relevant fail-closed policy.
 
 ### 9.3 Atomicity and fail-closed policy
 
@@ -646,7 +647,7 @@ If the consumer effect and receipt cannot be committed atomically, the consumer 
 - Additive optional fields may be backward compatible only when consumers tolerate unknown fields.
 - Removing/renaming fields, changing meaning, changing requiredness or altering enum semantics is a breaking contract change.
 - Breaking changes require a new schema version and a documented consumer migration/dual-read or dual-publish plan.
-- Consumers must reject unsupported major contract versions safely and dead-letter with an actionable reason.
+- Consumers must reject unsupported schema contract versions safely and dead-letter with an actionable reason.
 - Event catalogue entries and schemas are version controlled and reviewed; historical events remain interpretable.
 
 ## 14. Dead-letter, replay and reconciliation
@@ -873,11 +874,11 @@ Each domain checkpoint owns its business event semantics and operation-specific 
 | Legal hold blocks purge | Preserve held records; audit hold and attempted disposition |
 | Database restored to earlier point | Pause risky dispatch; reconcile provider state before resuming |
 
-## 22. Consolidated owner decision register — proposed
+## 22. Consolidated owner decision register — approved and locked
 
-All entries below are proposals for one consolidated owner review. None is locked until explicitly approved by the owner.
+**Owner disposition (2026-12-20): F17-D01–F17-D30 are all APPROVED without amendment.** The recommended defaults in the register are binding F0.1.7 design decisions. The alternative/trade-off column is retained as design rationale only; it is not an open decision.
 
-| ID | Proposed decision | Recommended default | Alternative / trade-off |
+| ID | Decision area | Approved and locked decision | Alternative / trade-off (non-binding rationale) |
 |---|---|---|---|
 | F17-D01 | Separate record families | Separate AuditEvent, OutboxEvent, OutboxDelivery/Attempt, InboxEvent, IdempotencyRecord and ConsumerReceipt | One unified event table is simpler initially but mixes immutable evidence with mutable operations |
 | F17-D02 | Audit write semantics | Append-only audit facts; correction by a new linked event | Mutable audit rows are easier to maintain but weaken evidence |
@@ -1053,14 +1054,53 @@ Before F0.1.7 can be submitted for formal closure, verify:
 16. A fresh post-remediation consolidated audit has no open Critical/High findings; lower findings are resolved or explicitly owner-accepted.
 17. The final GitHub document is fetched after write and verified before closure is requested.
 
+
+## 25.1 Consolidated audit results — 2026-12-20
+
+**Result: PASS — 0 open Critical, High, Medium or Low design findings.**
+
+The post-approval audit reviewed the complete design structure, logical record inventory, transaction boundaries, event and idempotency state semantics, tenant ownership, security/privacy controls, failure handling, regression catalogue, implementation boundary and inherited cross-module contracts.
+
+### Closed design findings and remediations
+
+| Finding | Severity | Finding and remediation | Status |
+|---|---|---|---|
+| F17-A01 | Medium | The architecture overview said “five concepts” while the approved D01 inventory contains six coordinated record families. Corrected the count and explicitly described the six families. | CLOSED |
+| F17-A02 | Medium | ConsumerReceipt was defined as a logical entity but omitted from the tenancy/record-family inventory. Added it to the complete operational record inventory and retained its distinct consumer/version + event identity. | CLOSED |
+| F17-A03 | Medium | Audit outcome vocabulary included failed/rolled-back outcomes without explaining how evidence survives rollback when the mutation's transaction is atomic. Added a separate post-rollback audit-evidence rule for failed/denied attempts, explicitly distinguished from committed mutation evidence. | CLOSED |
+| F17-A04 | Low | Idempotency terminal state was described inconsistently as “terminal rejection” and TERMINAL_REJECTED. Standardized the state name as TERMINAL_REJECTED. | CLOSED |
+| F17-A05 | Low | Schema compatibility text referred to “major” versions although the envelope defines a positive schema_version without a major/minor scheme. Standardized the rule to supported schema contract versions. | CLOSED |
+| F17-A06 | Medium | Owner decision register and document status still described all decisions as pending after owner approval. Updated the register, status, version and next action to reflect approved/locked decisions and pending formal closure only. | CLOSED |
+| F17-A07 | Low | Current status listed only T001–T074 despite the three additional synchronous/asynchronous idempotency scenarios. Corrected the catalogue count to T001–T077. | CLOSED |
+
+### Cross-module consistency review
+
+The following inherited boundaries remain consistent; F0.1.7 does not supersede or silently amend them:
+
+- **F0.1.1–F0.1.2:** Business remains the tenant root; tenant context is server-derived; PostgreSQL remains the authoritative shared store; UUID/UTC/short-transaction principles remain; RLS remains defense in depth; outbox/inbox/idempotency and append-oriented audit remain the shared reliability direction.
+- **F0.1.3:** Global User, Business/Membership/Outlet identity, same-Business relationships, immutable identity references, controlled lifecycle transitions and no blanket cascade deletion remain intact. ConsumerReceipt and all other tenant-owned operational records follow Business ownership and same-Business integrity rules.
+- **F0.1.4:** Authentication/account security event semantics, authoritative session/account lifecycle, secret redaction, immediate revocation expectations and unresolved legal retention periods remain intact. F0.1.7 owns durable storage/dispatch mechanics, not authentication policy.
+- **F0.1.5:** Audit access remains subject to exact permissions, Business/Outlet scope, purpose limitation and fail-closed authorization. Replay/inspection does not create a new authorization bypass.
+- **F0.1.6:** Invitation, membership and ownership events remain owned by their domain lifecycle; invitation state remains separate from delivery-attempt state; tokens/OTP/session secrets remain excluded; ownership and last-Owner invariants are unchanged.
+- **F0.1.8:** Privileged platform-support identity, exceptional inspection and replay authorization remain deferred to F0.1.8; F0.1.7 grants no implicit platform-wide tenant bypass.
+- **F0.2 and future domain checkpoints:** Common transport, provider-specific webhook rules, financial/offline idempotency horizons, consent/erasure semantics and domain event payloads remain owned by their respective checkpoints. F0.1.7 defines shared primitives and guarantees only.
+
+### Audit scope limitation
+
+This is a **design/documentation audit**, not an implementation audit. The 77 F17 regression scenarios remain proposed and unexecuted. No CI run, runtime security test, database constraint test, provider test, load test, backup/restore drill or production validation is claimed.
+
+## 25.2 Approved decision disposition
+
+All 30 entries F17-D01–D30 in §22 are approved without amendment and locked as the F0.1.7 design baseline on 2026-12-20. This approval authorizes the design decisions only. It does not authorize code, schema, migrations, services, APIs, workers, infrastructure, tests, deployment, merge or branch promotion.
+
 ## 26. Current status and implementation gate
 
-**F0.1.7 status:** Design draft prepared; F17-D01–D30 are proposals pending one consolidated owner review. No F0.1.7 decision is approved or locked yet.
+**F0.1.7 status:** F17-D01–D30 owner decisions APPROVED and LOCKED on 2026-12-20. Consolidated design audit and cross-module consistency review PASSED. Formal closure approval is pending.
 
-**Regression scenarios:** F17-T001–F17-T074 are proposed design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
+**Regression scenarios:** F17-T001–F17-T077 are documented design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
 
-**Audit status:** Initial design draft only. The final consolidated cross-module audit and remediation are pending owner review and any resulting changes.
+**Audit status:** Final consolidated design audit PASSED after documented design remediations; zero open Critical/High/Medium/Low design findings. Cross-module consistency reviewed against F0.1.1–F0.1.6 and the documented future-module ownership boundaries. No implementation or executable test audit is claimed.
 
 **Implementation authorization:** NOT AUTHORIZED. No Django models, SQL/DDL, migrations, APIs, services, middleware, workers, queue infrastructure, provider setup, test execution, database changes, deployment, merge or branch promotion is authorized.
 
-**Next action:** Owner reviews the complete F0.1.7 design and F17-D01–D30 register in one pass, approves/amends decisions, then a consolidated audit/remediation and GitHub verification are completed before formal closure is requested.
+**Next action:** Owner reviews the audited F0.1.7 document and grants or withholds formal module closure. Master Index remains unchanged until formal closure is approved.
