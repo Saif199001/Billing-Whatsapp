@@ -806,7 +806,7 @@ The following are design acceptance scenarios. They are not implemented or execu
 | RBAC-T065 | Background job has no explicit tenant/actor context | Deny |
 | RBAC-T066 | Offline device attempts to use human Cashier role | Deny; require device authorization contract |
 
-**Coverage summary:** 85 proposed scenarios across identity/tenant, catalogue, role matrix, Business/Outlet lifecycle, Outlet/object scope, protected actions, step-up assurance, reporting scope, cache/concurrency and audit. None have been executed.
+**Coverage summary:** 88 proposed scenarios across identity/tenant, catalogue, role matrix, Business/Outlet lifecycle, Outlet/object scope, protected actions, step-up assurance, reporting scope, cache/concurrency and audit. None have been executed.
 
 ### 19.7 Step-up assurance and report-scope decisions
 
@@ -819,6 +819,10 @@ The following are design acceptance scenarios. They are not implemented or execu
 | RBAC-T083 | Valid step-up is bound to a different action or a changed target/request version | Deny; require fresh step-up and revalidation |
 | RBAC-T084 | Business-wide aggregate report is requested without its exact report-specific permission | Deny, regardless of membership Outlet scope |
 | RBAC-T085 | A Business-wide aggregate report is permitted, but its result attempts to disclose individual transaction/customer details from an unauthorized Outlet | Suppress/deny unauthorized detail; preserve tenant, Outlet and privacy boundaries |
+
+| RBAC-T086 | A member has the explicit permission for a Business-wide aggregate report | Return only the approved aggregate view; do not infer unrestricted row-level access |
+| RBAC-T087 | An Outlet-scoped operational report is requested by a SELECTED_OUTLETS member | Include only explicitly granted active Outlets; deny or exclude ungranted Outlet data according to the report's defined atomic response contract |
+| RBAC-T088 | A caller presents valid step-up proof but lacks the required RBAC permission or fails a domain invariant | Deny; step-up never substitutes for authorization or business-rule validation |
 
 These are proposed design regression scenarios only. They have not been implemented or executed.
 
