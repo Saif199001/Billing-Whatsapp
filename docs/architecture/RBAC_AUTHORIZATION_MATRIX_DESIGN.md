@@ -2,7 +2,7 @@
 
 **Project:** Billing WhatsApp — Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.5  
-**Status:** DESIGN DRAFT — OWNER APPROVAL PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Status:** DESIGN DRAFT — CONSOLIDATED AUDIT / FORMAL CLOSURE PENDING — IMPLEMENTATION NOT AUTHORIZED  
 **Version:** 0.1  
 **Design branch:** `design/f0-1-5-rbac-authorization`  
 **Parent baseline:** `design/f0-1-4-auth-account-lifecycle`  
@@ -297,7 +297,7 @@ These permissions never override consent, opt-out, approved-template, frequency,
 
 Export access is not equivalent to unrestricted database access. Export jobs must preserve tenant scope, privacy rules, audit and bounded resource controls.
 
-## 7. Proposed five-role permission matrix
+## 7. Approved five-role permission matrix
 
 Legend:
 - **A** = all permissions in the group.
@@ -350,7 +350,7 @@ Legend:
 - **Cashier:** front-counter order, KOT and payment workflows plus narrowly necessary customer capture. No membership administration, configuration, financial reporting or protected approvals.
 - **Viewer:** read-only access to permitted operational and reporting resources. No write, approval, export or administration permissions.
 
-## 8. Exact proposed RolePermission mapping
+## 8. Approved exact RolePermission mapping
 
 This section is the authoritative proposed mapping. Each code not listed for a role is denied. The mapping is centralized reference data and must be version-controlled.
 
@@ -806,11 +806,26 @@ The following are design acceptance scenarios. They are not implemented or execu
 | RBAC-T065 | Background job has no explicit tenant/actor context | Deny |
 | RBAC-T066 | Offline device attempts to use human Cashier role | Deny; require device authorization contract |
 
-**Coverage summary:** 78 proposed scenarios across identity/tenant, catalogue, role matrix, Business/Outlet lifecycle, Outlet/object scope, protected actions, cache/concurrency and audit. None have been executed.
+**Coverage summary:** 85 proposed scenarios across identity/tenant, catalogue, role matrix, Business/Outlet lifecycle, Outlet/object scope, protected actions, step-up assurance, reporting scope, cache/concurrency and audit. None have been executed.
 
-## 20. Open design decisions and owner approval register
+### 19.7 Step-up assurance and report-scope decisions
 
-The scope approval authorizes preparation of this design; it does not automatically approve every proposed role mapping or policy detail. The following policy decisions require explicit owner acceptance before F0.1.5 can close:
+| Test ID | Scenario | Expected result |
+|---|---|---|
+| RBAC-T079 | Role assignment/change is attempted without fresh action-bound step-up | Deny; no membership or role mutation |
+| RBAC-T080 | Outlet access mode/grants are changed without fresh action-bound step-up | Deny; no scope mutation |
+| RBAC-T081 | Ownership transfer or Business closure is attempted without the required fresh step-up | Deny; no lifecycle/ownership mutation |
+| RBAC-T082 | Protected void/refund approval or sensitive/high-volume export is attempted with expired, reused, wrong-purpose or cross-user/session step-up proof | Deny; no protected action or export |
+| RBAC-T083 | Valid step-up is bound to a different action or a changed target/request version | Deny; require fresh step-up and revalidation |
+| RBAC-T084 | Business-wide aggregate report is requested without its exact report-specific permission | Deny, regardless of membership Outlet scope |
+| RBAC-T085 | A Business-wide aggregate report is permitted, but its result attempts to disclose individual transaction/customer details from an unauthorized Outlet | Suppress/deny unauthorized detail; preserve tenant, Outlet and privacy boundaries |
+
+These are proposed design regression scenarios only. They have not been implemented or executed.
+
+
+## 20. Owner decision register
+
+The scope approval authorized preparation of this design. RBAC-D01–D10 have now received explicit owner approval and are recorded below. F0.1.5 remains subject to consolidated design audit and formal checkpoint-closure approval:
 
 | Decision ID | Proposed default | Decision needed |
 |---|---|---|
