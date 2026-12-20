@@ -2,8 +2,8 @@
 
 **Project:** Billing WhatsApp — Cafe Billing + Customer Growth Platform  
 **Checkpoint:** F0.1.6  
-**Status:** OWNER DECISIONS APPROVED — CONSOLIDATED AUDIT / REMEDIATION IN PROGRESS — IMPLEMENTATION NOT AUTHORIZED  
-**Version:** 0.2 (owner-approved design; audit remediation)  
+**Status:** OWNER DECISIONS APPROVED — CONSOLIDATED AUDIT PASSED — FORMAL CLOSURE APPROVAL PENDING — IMPLEMENTATION NOT AUTHORIZED  
+**Version:** 0.3 (owner-approved design; audit passed)  
 **Design branch:** `design/f0-1-6-invitation-membership-lifecycle`  
 **Depends on:** F0.1.1 Multi-Tenant Security; F0.1.2 Database Architecture; F0.1.3 Core Database Schema; F0.1.4 Authentication & Account Lifecycle; F0.1.5 RBAC & Authorization  
 **Target stack context:** Django + Django REST Framework, Neon PostgreSQL; provider-neutral email delivery  
@@ -824,7 +824,7 @@ The following are deliberately deferred and have explicit owners; they are not u
 
 **Regression execution status:** F16-T001–T091 are documented design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
 
-**GitHub verification:** Pending post-update fetch; this audit record must not be treated as repository-verified until that fetch succeeds.
+**GitHub verification:** Post-update fetch completed successfully. The final document and audit record were verified on `design/f0-1-6-invitation-membership-lifecycle`; verified blob SHA `58a10461bc32f35d58a7a307b413d133a7e4467a`.
 
 **Implementation authorization:** NOT AUTHORIZED. Owner approval of F0.1.6 design decisions does not authorize implementation or project-wide branch promotion.
 
