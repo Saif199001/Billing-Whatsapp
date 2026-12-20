@@ -753,7 +753,7 @@ The following checklist is used for the post-approval consolidated design audit:
 
 **F0.1.6 status:** Owner approved F16-D01–D20 on 2026-12-20. Consolidated cross-module audit remediation is recorded in §26; final audit disposition is recorded in §27. Formal checkpoint closure remains pending.
 
-**Regression scenarios:** F16-T001–F16-T090 are proposed design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
+**Regression scenarios:** F16-T001–F16-T091 are proposed design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
 
 **Implementation authorization:** NOT AUTHORIZED. No Django models, SQL/DDL, migrations, APIs, services, middleware, UI, email provider setup, test execution, deployment, merge or branch promotion is authorized.
 
@@ -820,9 +820,9 @@ The following are deliberately deferred and have explicit owners; they are not u
 7. Membership suspension/revocation and reactivation preserve immutable identity and historical records.
 8. Every tenant-owned reference is same-Business scoped and every protected operation fails closed.
 9. Event, notification, idempotency, retry and transport dependencies are assigned to F0.1.7/F0.1.8/F0.2 without hidden implementation assumptions.
-10. F16-T001–T090 are mapped to the approved rules and failure boundaries.
+10. F16-T001–T091 are mapped to the approved rules and failure boundaries.
 
-**Regression execution status:** F16-T001–T090 are documented design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
+**Regression execution status:** F16-T001–T091 are documented design scenarios only. They have NOT been implemented or executed. No CI/test pass is claimed.
 
 **GitHub verification:** Pending post-update fetch; this audit record must not be treated as repository-verified until that fetch succeeds.
 
