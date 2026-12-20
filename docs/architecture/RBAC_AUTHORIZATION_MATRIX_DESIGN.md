@@ -745,6 +745,10 @@ The following are design acceptance scenarios. They are not implemented or execu
 | RBAC-T031 | Caller attempts to grant self a higher role | Deny |
 | RBAC-T068 | Admin attempts to assign Owner role or mutate an Owner membership | Deny |
 | RBAC-T069 | Admin attempts to elevate their own role | Deny |
+| RBAC-T070 | Admin attempts to suspend the Business | Deny |
+| RBAC-T071 | Admin attempts to close the Business | Deny |
+| RBAC-T072 | Admin creates, updates, deactivates or closes an Outlet within the active Business and within policy | Allow if all lifecycle/object policies pass |
+| RBAC-T073 | Outlet closure is attempted and historical financial records must remain preserved while associated OutletAccess grants are invalidated | Preserve history; invalidate grants; no physical financial-record deletion |
 | RBAC-T032 | Caller attempts to grant self broader Outlet scope | Deny |
 | RBAC-T033 | Tenant role attempts platform support access | Deny |
 
@@ -797,7 +801,7 @@ The following are design acceptance scenarios. They are not implemented or execu
 | RBAC-T065 | Background job has no explicit tenant/actor context | Deny |
 | RBAC-T066 | Offline device attempts to use human Cashier role | Deny; require device authorization contract |
 
-**Coverage summary:** 66 proposed scenarios across identity/tenant, catalogue, role matrix, Outlet/object scope, protected actions, cache/concurrency and audit. None have been executed.
+**Coverage summary:** 73 proposed scenarios across identity/tenant, catalogue, role matrix, Business/Outlet lifecycle, Outlet/object scope, protected actions, cache/concurrency and audit. None have been executed.
 
 ## 20. Open design decisions and owner approval register
 
@@ -809,7 +813,7 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D02 | **APPROVED by owner on 2026-12-17.** Exact five-role mapping in §§7–8 is accepted, with customer merge approval restricted to Owner only. | Locked; no open question |
 | RBAC-D03 | **APPROVED by owner on 2026-12-17.** Strict Owner-only maker-checker; requester cannot approve own request; no sole-Owner self-approval or Admin/Manager fallback. | Locked; no open question |
 | RBAC-D04 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Admin may manage eligible non-Owner memberships and assign only Admin/Manager/Cashier/Viewer; cannot assign Owner or mutate Owner memberships; cannot self-elevate. | Locked; no open question |
-| RBAC-D05 | Admin may close/deactivate Outlets; only Owner may suspend/close Business or transfer ownership | Confirm lifecycle authority |
+| RBAC-D05 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Admin may manage Outlet lifecycle within the active Business; Business suspension, closure and ownership transfer remain Owner-only. Historical financial records are preserved and Outlet access grants are safely invalidated on closure. | Locked; no open question |
 | RBAC-D06 | Cashier may request void/refund but cannot approve; discount limits remain domain-defined | Confirm frontline authority |
 | RBAC-D07 | Viewer may see customer read and customer reports but cannot export; privacy filtering remains mandatory | Confirm customer data visibility |
 | RBAC-D08 | Fail closed on unavailable/stale authorization dependencies; no positive-cache TTL is locked | Confirm availability/security posture |
@@ -817,6 +821,23 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D10 | Business-wide reports are governed by report-specific permissions; Outlet scope filters only where report is operationally Outlet-scoped | Confirm cross-Outlet reporting semantics |
 
 No decision is silently treated as owner-approved. Any requested amendment must be incorporated, cross-checked against F0.1.1–F0.1.4 and regression scenarios before closure.
+
+### 20.5 Owner decision record — RBAC-D05
+
+- **Disposition:** APPROVED / LOCKED.
+- **Date:** 2026-12-20.
+- **Owner instruction:** “Ha mai RBAC-D05 ko exactly as proposed approve karta hoo.”
+- **Accepted scope:**
+  - Business suspension: Owner only; Admin denied.
+  - Business closure: Owner only; Admin denied.
+  - Ownership transfer: Owner only; Admin denied.
+  - Outlet create, update, deactivate and close: Owner and Admin, subject to active Business context and all applicable lifecycle/object policies.
+  - Admin cannot suspend or close the entire Business.
+  - Outlet closure preserves historical billing, payment and transaction records; no physical deletion of historical financial records through lifecycle operations.
+  - Outlet closure safely revokes or invalidates associated OutletAccess grants.
+  - Owner actions remain subject to last-active-Owner, legal-hold and lifecycle protections.
+- **Amendments:** None; proposal accepted exactly as presented.
+- **Implementation authorization:** Not granted; project-wide implementation gate remains NOT AUTHORIZED.
 
 ### 20.4 Owner decision record — RBAC-D04
 
@@ -873,7 +894,7 @@ Before owner closure, the design audit must verify:
 - Support access remains outside tenant RBAC.
 - Audit event semantics align with F0.1.4 and F0.1.7.
 - F0.2 transport/error/cache contracts are explicitly deferred without blocking policy semantics.
-- All 66 scenarios are traceable to permissions, invariants and failure modes.
+- All 73 scenarios are traceable to permissions, invariants and failure modes.
 - No tests are claimed executed unless a later authorized implementation phase actually runs them.
 
 ## 22. F0.1.5 completion criteria
@@ -892,7 +913,7 @@ F0.1.5 may be submitted for closure only when:
 
 **F0.1.5 status:** Design draft prepared; owner approval of detailed RBAC decisions pending.
 
-**Proposed regression suite:** RBAC-T001–T066 documented; not executed.
+**Proposed regression suite:** RBAC-T001–T073 documented; not executed.
 
 **Implementation gate:** NOT AUTHORIZED. The project-wide design-first rule remains binding. No code, SQL/DDL, migrations, database changes, APIs, services, middleware, UI, RLS activation, provider configuration, test execution, deployment, merge or branch promotion is authorized by this document or by approval of its design scope.
 
