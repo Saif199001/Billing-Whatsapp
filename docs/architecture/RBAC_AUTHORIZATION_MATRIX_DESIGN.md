@@ -821,11 +821,24 @@ The scope approval authorizes preparation of this design; it does not automatica
 | RBAC-D05 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Admin may manage Outlet lifecycle within the active Business; Business suspension, closure and ownership transfer remain Owner-only. Historical financial records are preserved and Outlet access grants are safely invalidated on closure. | Locked; no open question |
 | RBAC-D06 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Cashier may request void/refund but cannot approve; discount application remains subject to domain-defined limits and protected approval escalation. | Locked; no open question |
 | RBAC-D07 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Viewer has read-only customer record access and customer reports; no modify, merge, export or delete; privacy filtering and tenant/Outlet scope remain mandatory. | Locked; no open question |
-| RBAC-D08 | Fail closed on unavailable/stale authorization dependencies; no positive-cache TTL is locked | Confirm availability/security posture |
+| RBAC-D08 | **APPROVED by owner on 2026-12-20 — exactly as proposed.** Fail closed when authorization dependencies are unavailable or state cannot be validated; stale positive decisions cannot authorize protected operations; relevant changes invalidate or supersede prior decisions; no permissive fallback during dependency failures. | Locked; no open question |
 | RBAC-D09 | Require explicit reauthentication/step-up for role assignment, Outlet scope changes, ownership transfer, Business closure, protected approvals and sensitive export | Confirm sensitive-action assurance; F0.1.4 provides email OTP step-up contract |
 | RBAC-D10 | Business-wide reports are governed by report-specific permissions; Outlet scope filters only where report is operationally Outlet-scoped | Confirm cross-Outlet reporting semantics |
 
 No decision is silently treated as owner-approved. Any requested amendment must be incorporated, cross-checked against F0.1.1–F0.1.4 and regression scenarios before closure.
+
+### 20.8 Owner decision record — RBAC-D08
+
+- **Disposition:** APPROVED / LOCKED.
+- **Date:** 2026-12-20.
+- **Owner instruction:** “Yes I approve RBAC-D08 proposal.”
+- **Accepted scope:**
+  - Authorization fails closed when a required authorization dependency is unavailable or its current state cannot be validated.
+  - A stale positive authorization/cache decision must never authorize a protected operation.
+  - Changes to permission/role catalogue, membership status or role, and Outlet-access scope must invalidate or supersede prior authorization decisions so that obsolete grants cannot remain effective.
+  - Database, cache, catalogue-version or policy-validation failures must not trigger a permissive fallback.
+- **Amendments:** None; proposal accepted exactly as presented.
+- **Implementation authorization:** Not granted; project-wide implementation gate remains NOT AUTHORIZED.
 
 ### 20.7 Owner decision record — RBAC-D07
 
@@ -944,10 +957,10 @@ F0.1.5 may be submitted for closure only when:
 
 ## 23. Current status and implementation gate
 
-**F0.1.5 status:** Design draft prepared; RBAC-D01–D07 approved/locked; RBAC-D08–D10 remain pending owner decisions.
+**F0.1.5 status:** Design draft prepared; RBAC-D01–D08 approved/locked; RBAC-D09–D10 remain pending owner decisions.
 
 **Proposed regression suite:** RBAC-T001–T078 documented; not executed.
 
 **Implementation gate:** NOT AUTHORIZED. The project-wide design-first rule remains binding. No code, SQL/DDL, migrations, database changes, APIs, services, middleware, UI, RLS activation, provider configuration, test execution, deployment, merge or branch promotion is authorized by this document or by approval of its design scope.
 
-**Next action:** Obtain owner decisions for RBAC-D08–D10, then perform a fresh consolidated audit against F0.1.1–F0.1.4 and the locked Blueprint/Market Truth.
+**Next action:** Obtain owner decisions for RBAC-D09–D10, then perform a fresh consolidated audit against F0.1.1–F0.1.4 and the locked Blueprint/Market Truth.
